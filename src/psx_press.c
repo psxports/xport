@@ -183,8 +183,17 @@ static sint32 dma_sync(sint32 mode, uint32 *busy)
     for (attempts = 0; *busy && attempts < 1024u; ++attempts)
         mdec_psyq_pump(564480u);
     if (*busy)
+    {
         DecDCTReset(1);
+        return -1;
+    }
     return 0;
+}
+
+uint32 mdec_psyq_status(void)
+{
+    ensure_initialized();
+    return decoder.status;
 }
 
 sint32 DecDCTinSync(sint32 mode)

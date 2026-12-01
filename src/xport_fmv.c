@@ -503,6 +503,13 @@ static sint32 fmv_upload_rgb(const XportFmvFrame *frame, sint32 page, const Xpor
     return 1;
 }
 
+static uint32 fmv_read_buttons(const XportFmvPresentation *presentation, sint32 controller)
+{
+    if (presentation && presentation->read_buttons)
+        return presentation->read_buttons(presentation->context, controller);
+    return xport_input_read(controller);
+}
+
 sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 repeat, const XportFmvPlayback *playback)
 {
     const XportFmvPresentation *presentation = playback ? playback->presentation : NULL;
@@ -510,6 +517,7 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
     uint32 *interrupted_buttons = playback ? playback->interrupted_buttons : NULL;
     uint32 interruption = 0;
     sint32 skip_after_present = playback && playback->skip_after_present;
+    sint32 composed = presentation && presentation->compose;
     XportFmvPresentation options;
     FmvBuffers *buffers;
     SpuCommonAttr sound = {0};
@@ -527,7 +535,7 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
     uint64 last_frame;
     if (path == NULL || fmv.active || source_active || (controllers & ~3) || !xport_window_init())
         return -1;
-    if (page_stride > FMV_MAX_HEIGHT || (page_stride & 15) || (skip_after_present && (!presentation || !presentation->skip_held)))
+    if (page_stride > FMV_MAX_HEIGHT || (page_stride & 15) || (skip_after_present && (!presentation || !presentation->skip_held)) || (composed && presentation->strip))
         return -1;
     if (interrupted_buttons)
         *interrupted_buttons = 0;
@@ -560,6 +568,8 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
     {
         PsxVsyncCallbacks disabled = {NULL, 0};
         fmv.vsync = psx_bios_vsync_exchange(disabled);
+        if (playback && playback->preserve_vsync)
+            (void)psx_bios_vsync_exchange(fmv.vsync);
     }
     fmv.sync = CdSyncCallback(NULL);
     fmv.read = CdReadCallback(NULL);
@@ -587,11 +597,12 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
         stream_set_read_mode(0xC0);
     }
 #endif
-    gpu_set_raster(1);
+    if (!composed)
+        gpu_set_raster(1);
     SetDispMask(0);
     for (controller = 0; controller < 2; ++controller)
         if (controllers & (1 << controller))
-            held |= xport_input_read(controller) & skip_buttons;
+            held |= fmv_read_buttons(presentation, controller) & skip_buttons;
     last_frame = xport_timer_get();
 #if !defined(AP_WEB)
     CdIntToPos(0, &location);
@@ -617,7 +628,7 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
         buttons = 0;
         for (controller = 0; controller < 2; ++controller)
             if (controllers & (1 << controller))
-                buttons |= xport_input_read(controller) & skip_buttons;
+                buttons |= fmv_read_buttons(presentation, controller) & skip_buttons;
         if (!skip_after_present && (!held || (presentation && presentation->skip_held)))
         {
             skipped |= buttons != 0;
@@ -672,9 +683,9 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
             if (!skipped && !failed && progress == 1)
             {
                 PSX_RECT rectangle;
-                if (!fmv_rectangle(header->width, header->height, page, presentation, page_stride, &rectangle))
+                if (!fmv_rectangle(header->width, header->height, page, composed ? NULL : presentation, composed ? 0 : page_stride, &rectangle))
                     failed = 1;
-                if (!failed && !width)
+                if (!failed && !width && !composed)
                 {
                     uint32 canvas_width = presentation && presentation->width ? presentation->width : header->width;
                     uint32 canvas_height = presentation && presentation->height ? presentation->height : header->height;
@@ -687,19 +698,25 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
                 if (!failed)
                 {
                     if (fmv_uses_source())
-                        failed = !fmv_upload_rgb(&decoded_frame, page, presentation, page_stride);
+                    {
+                        if (!composed)
+                            failed = !fmv_upload_rgb(&decoded_frame, page, presentation, page_stride);
+                    }
 #if !defined(AP_WEB)
                     else
-                        failed = !xport_fmv_decode(src, buffers->vlc, buffers->slice, header, page, presentation, page_stride, NULL);
+                        failed = !xport_fmv_decode(src, buffers->vlc, buffers->slice, header, page, composed ? NULL : presentation, composed ? 0 : page_stride, composed ? buffers->rgb : NULL);
 #endif
                 }
+                if (!failed && composed)
+                    failed = presentation->compose(presentation->context, buffers->rgb, header->width, header->height, header->frameCount) <= 0;
                 if (!failed)
                 {
                     if (!width)
                     {
                         width = header->width;
                         height = header->height;
-                        SetDefDispEnv(&display, 0, 0, presentation && presentation->width ? presentation->width : width, presentation && presentation->height ? presentation->height : height);
+                        if (!composed)
+                            SetDefDispEnv(&display, 0, 0, presentation && presentation->width ? presentation->width : width, presentation && presentation->height ? presentation->height : height);
                         display.isrgb24 = 1;
                         if (presentation)
                         {
@@ -711,11 +728,14 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
                         }
                     }
                     last_frame = xport_timer_get();
-                    display.disp.y = page * (page_stride ? page_stride : ((presentation && presentation->height ? presentation->height : height) + 15) & ~15);
-                    PutDispEnv(&display);
-                    SetDispMask(1);
+                    if (!composed)
+                    {
+                        display.disp.y = page * (page_stride ? page_stride : ((presentation && presentation->height ? presentation->height : height) + 15) & ~15);
+                        PutDispEnv(&display);
+                        SetDispMask(1);
+                        page ^= 1;
+                    }
                     fmv.decoded = 1;
-                    page ^= 1;
                     presented = 1;
                     if (final_frame && header->frameCount >= final_frame)
                         ended = 1;
@@ -743,7 +763,7 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
             interruption = 0;
             for (controller = 0; controller < 2; ++controller)
                 if (controllers & (1 << controller))
-                    interruption |= xport_input_read(controller) & skip_buttons;
+                    interruption |= fmv_read_buttons(presentation, controller) & skip_buttons;
             skipped = interruption != 0;
         }
 #if !defined(AP_WEB)
@@ -805,7 +825,7 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
 
 sint32 xport_fmv_play_presented(const char *path, uint32 final_frame, sint32 repeat, const XportFmvPresentation *presentation)
 {
-    XportFmvPlayback playback = {presentation, 0, NULL, 0, 0};
+    XportFmvPlayback playback = {presentation, 0, NULL, 0, 0, 0};
     return xport_fmv_play_configured(path, final_frame, repeat, &playback);
 }
 

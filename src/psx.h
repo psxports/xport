@@ -118,6 +118,7 @@ extern "C"
     uint64 __muldf3PSX(uint64 left, uint64 right);
     uint64 __divdf3PSX(uint64 left, uint64 right);
     uint64 __divdi3PSX(uint64 dividend, uint64 divisor);
+    uint64 __udivmoddi4PSX(uint64 dividend, uint64 divisor, uint64 *remainder);
     float __truncdfsf2(double value);
     void qsortPSX(void *base, size_t count, size_t size, int (*compare)(const void *, const void *));
     uint32 sprintfPSX(uint32 destination, uint32 format, uint32 value);
@@ -138,6 +139,8 @@ extern "C"
     uint32 InitPADNative(uint8 *buffer0, uint32 size0, uint8 *buffer1, uint32 size1);
     uint32 StartPAD(void);
     void StopPAD(void);
+    void EnablePAD(void);
+    void DisablePAD(void);
     uint32 PAD_init2(uint32 type, uint32 destination);
     uint32 PAD_dr(void);
     uint32 ChangeClearPAD(uint32 mode);
@@ -464,6 +467,7 @@ extern "C"
         void psx_wait_bind_service(uint32 slot, void (*service)(void));
         void psx_wait_signal_service(uint32 slot);
         void psx_sync_callbacks(void);
+        void psx_native_set_vblank_present(sint32 enabled);
         void psx_native_poll_events(void);
         sint32 psx_vblank_failed(void);
         sint32 psx_vblank_bind_native_counter(uint32 counter);
@@ -1218,6 +1222,10 @@ extern "C"
         uint32 *GsTMDfastF3GL(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 scratch);
         void gs_subdivision_midpoint(uint32 destination, uint32 left, uint32 right);
         void gs_set_subdivision_controls(sint32 distance, sint16 width, sint16 height);
+        uint32 *RCpolyF3(uint32 *work, uint32 scratch, uint32 *ordering_slot);
+        uint32 *RCpolyFT3(uint32 *work, uint32 scratch, uint32 *ordering_slot);
+        uint32 *RCpolyG3(uint32 *work, uint32 scratch, uint32 *ordering_slot);
+        uint32 *RCpolyGT3(uint32 *work, uint32 scratch, uint32 *ordering_slot);
         uint32 *GsA4divF3L(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 scratch);
         uint32 *GsA4divF3LFG(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 scratch);
         uint32 *GsA4divF3NL(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 scratch);
@@ -1306,6 +1314,7 @@ extern "C"
         sint32 ratan2(sint32 y, sint32 x);
         sint32 DrawSync(sint32 mode);
         void DrawPrim(void *primitive);
+        void DrawPrimNative(void *primitive, size_t bytes);
         void DrawOTag(uint32 *ot);
         uint32 BreakDraw(void);
         uint32 *ClearOTagRNativePSX(uint32 *ot, sint32 count, uint32 header_address, uint32 header_target);
@@ -1325,6 +1334,7 @@ extern "C"
         uint32 xport_sdk_draw_env_frame_acquire(size_t bytes);
         void xport_sdk_draw_env_frame_release(uint32 address, size_t bytes);
 
+        MATRIX *CompMatrix(MATRIX *left, MATRIX *right, MATRIX *destination);
         MATRIX *CompMatrixLV(MATRIX *left, MATRIX *right, MATRIX *destination);
         uint32 xport_gpu_draw_otag_guest_result(uint32 guest_ot);
         void xport_gpu_clear_otag_r_guest_driver(uint32 guest_ot, uint32 count);
@@ -1355,6 +1365,7 @@ extern "C"
         uint32 xport_gte_read_flag(void);
         uint32 xport_gte_read_screen_offset(uint32 axis);
         uint32 xport_gte_read_translation(uint32 axis);
+        void xport_gte_bind_normalization_profile(const sint16 *table, sint32 first_index, uint32 count, uint32 wrap_sum);
         uint32 VectorNormalSS(SVECTOR *source, SVECTOR *destination);
         void xport_gte_execute(uint32 command);
         void xport_gte_write_unavailable_data(uint32 register_index, uint32 value);
@@ -1524,6 +1535,7 @@ extern "C"
         uint32 PutDispEnvPSX(uint32 environment, uint32 debug_level_address, uint32 debug_callback_address, uint32 debug_format_address, uint32 driver_table_address, uint32 cache_address, uint32 reverse_flag_address, uint32 divisors_address, uint32 ranges_address, uint32 guest_gp, uint32 guest_entry, sint32 (*get_video_mode)(void), uint32 (*copy_bytes)(uint32 destination, uint32 source, uint32 bytes));
         PsxInterruptCallback DrawSyncCallback(PsxInterruptCallback callback);
         DRAWENV *PutDrawEnv(DRAWENV *environment);
+        DRAWENV *PutDrawEnvNative(DRAWENV *environment);
         DRAWENV *GetDrawEnv(DRAWENV *environment);
         void SsEnd(void);
 
@@ -1687,6 +1699,7 @@ extern "C"
             uint32 poll_enabled;
             CdGuestCallback (*resolve)(uint32 address);
             void (*dispatch)(uint32 target, uint32 event, uint32 response);
+            const volatile uint16 *native_poll_active;
         } CD_GUEST_BINDING;
 
         void cd_bind_guest(const CD_GUEST_BINDING *binding);
@@ -1724,6 +1737,7 @@ extern "C"
         void xport_mips_break(uint32 code);
         sint32 CD_vol(CdlATV *volume);
         sint32 MargePrim(uint32 first, uint32 second);
+        sint32 MargePrimNative(uint32 *first, uint32 *second);
         void SpuFree(uint32 address);
         sint32 SpuSetTransferMode(sint32 mode);
         uint32 SpuSetTransferStartAddr(uint32 address);
@@ -1740,6 +1754,7 @@ extern "C"
         intptr VSyncCallback(PsxInterruptCallback callback);
         sint32 VectorNormal(VECTOR *input, VECTOR *output);
         sint32 VectorNormalS(VECTOR *input, SVECTOR *output);
+        sint32 MatrixNormal(MATRIX *input, MATRIX *output);
         sint32 SetVideoMode(sint32 mode);
         sint32 GetVideoMode(void);
         uint32 memmovePSX(uint32 destination, uint32 source, sint32 bytes);

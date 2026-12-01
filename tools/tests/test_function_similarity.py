@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+import hashlib
 
 _project = tempfile.TemporaryDirectory()
 _root = Path(_project.name)
@@ -18,6 +19,23 @@ os.environ.pop('XPORT_PROJECT')
 
 
 class FunctionSimilarityTests(unittest.TestCase):
+    def test_zero_filled_reservation_is_not_a_reuse_candidate(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.executescript('''
+        CREATE TABLE images(id TEXT,source TEXT,sha256 TEXT,base INTEGER,file_offset INTEGER);
+        CREATE TABLE functions(image TEXT,address INTEGER,name TEXT,bytes INTEGER,sha256 TEXT,status TEXT,boundary_status TEXT);
+        CREATE TABLE chunks(image TEXT,function INTEGER,start INTEGER,end INTEGER);
+        CREATE TABLE instructions(image TEXT,function INTEGER,address INTEGER,word TEXT,disassembly TEXT);
+        ''')
+        raw = bytes(8)
+        (_root / 'zero.bin').write_bytes(raw)
+        sha = hashlib.sha256(raw).hexdigest()
+        db.execute('INSERT INTO images VALUES(?,?,?,?,?)', ('MAIN', 'zero.bin', sha, 0x80010000, 0))
+        db.execute('INSERT INTO functions VALUES(?,?,?,?,?,?,?)',
+                   ('MAIN', 0x80010000, 'reservation', 8, sha, 'TODO', 'rejected_zero_filled_overlay_reservation'))
+        self.assertEqual(function_similarity.load_functions(db), [])
+
     def test_instruction_rows_preserve_ida_chunk_order(self):
         db = sqlite3.connect(':memory:')
         db.executescript('''

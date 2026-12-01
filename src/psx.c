@@ -859,6 +859,7 @@ static uint64 native_vblank_last_us;
 static uint64 native_vblank_fraction;
 static uint32 native_vblank_clock_started;
 static uint32 native_vblank_polling;
+static sint32 native_vblank_present = 1;
 static uint32 native_vsync_count;
 
 sint32 psx_dma_ready(const PsxDmaState *state, uint32 channel, uint32 halted, uint32 ignore_halt)
@@ -1703,7 +1704,7 @@ sint32 ResetRCnt(uint32 counter)
 uint32 SCRATCHPAD[256];
 uint8 DRAM[PSX_DRAM_SIZE];
 
-void *psx_addr(uint32 address, size_t count)
+static void *psx_map_address(uint32 address, size_t count, size_t *available)
 {
     uint32 physical = address & 0x1fffffffu;
     uint32 segment = address & 0xe0000000u;
@@ -1724,6 +1725,11 @@ void *psx_addr(uint32 address, size_t count)
     }
     else if (address >= 0x00200000u && address < 0x80000000u && xport_memory_readable((const void *)(intptr)address, count))
     {
+        if (available)
+        {
+            *available = 0;
+            return NULL;
+        }
         return (void *)(intptr)address;
     }
     else
@@ -1740,7 +1746,21 @@ void *psx_addr(uint32 address, size_t count)
 #endif
         abort();
     }
+    if (available)
+        *available = capacity - physical;
     return base + physical;
+}
+
+void *psx_addr(uint32 address, size_t count)
+{
+    return psx_map_address(address, count, NULL);
+}
+
+void *psx_addr_available(uint32 address, size_t *available)
+{
+    if (!available)
+        return NULL;
+    return psx_map_address(address, 0, available);
 }
 
 PsxCallbackDriver psx_callback_driver;
@@ -2153,6 +2173,17 @@ uint64 __divdi3PSX(uint64 dividend, uint64 divisor)
     return negative ? (uint64)0 - quotient : quotient;
 }
 
+uint64 __udivmoddi4PSX(uint64 dividend, uint64 divisor, uint64 *remainder)
+{
+    uint64 quotient;
+    if (divisor == 0)
+        xport_mips_break(7);
+    quotient = dividend / divisor;
+    if (remainder != NULL)
+        *remainder = dividend % divisor;
+    return quotient;
+}
+
 sint32 ratan2(sint32 y, sint32 x)
 {
     sint32 negative_x = x < 0;
@@ -2215,6 +2246,53 @@ static uint32 vector_leading_zero_count(uint32 value)
     return count;
 }
 
+static const sint16 *normalization_profile_table;
+static sint32 normalization_profile_first;
+static uint32 normalization_profile_count;
+static uint32 normalization_profile_wrap_sum;
+
+void xport_gte_bind_normalization_profile(const sint16 *table, sint32 first_index, uint32 count, uint32 wrap_sum)
+{
+    if ((!table && (first_index || count || wrap_sum)) || (table && (!count || wrap_sum > 1 || (sint64)first_index + count > (sint64)INT32_MAX + 1)))
+        abort();
+    normalization_profile_table = table;
+    normalization_profile_first = first_index;
+    normalization_profile_count = count;
+    normalization_profile_wrap_sum = wrap_sum;
+}
+
+static sint32 vector_normal_profile(const SVECTOR *source, VECTOR *output)
+{
+    SVECTOR loaded = *source;
+    VECTOR product;
+    uint32 sum, leading, normalized, shift;
+    sint64 index;
+    sint16 coefficient;
+
+    xport_gte_write_data(9, loaded.vx);
+    xport_gte_write_data(10, loaded.vy);
+    xport_gte_write_data(11, loaded.vz);
+    xport_gte_execute(0xA00428);
+    sum = xport_gte_read_data(25);
+    sum += xport_gte_read_data(26);
+    sum += xport_gte_read_data(27);
+    if (!normalization_profile_wrap_sum && sum > INT32_MAX)
+        abort();
+    xport_gte_write_data(30, sum);
+    leading = xport_gte_read_data(31) & ~1u;
+    normalized = leading < 24 ? (uint32)((sint32)sum >> ((24 - leading) & 31)) : sum << ((leading - 24) & 31);
+    index = (sint64)(sint32)normalized - 64;
+    if (index < normalization_profile_first || index - normalization_profile_first >= normalization_profile_count)
+        abort();
+    coefficient = normalization_profile_table[index - normalization_profile_first];
+    shift = (uint32)((31 - (sint32)leading) >> 1) & 31;
+    gte_gpf0(&loaded, coefficient, &product);
+    output->vx = product.vx >> shift;
+    output->vy = product.vy >> shift;
+    output->vz = product.vz >> shift;
+    return (sint32)sum;
+}
+
 static sint32 vector_normal_components(VECTOR *input, sint32 *x, sint32 *y, sint32 *z)
 {
     SVECTOR source;
@@ -2231,6 +2309,14 @@ static sint32 vector_normal_components(VECTOR *input, sint32 *x, sint32 *y, sint
     source.vy = (sint16)input->vy;
     source.vz = (sint16)input->vz;
     source.pad = 0;
+    if (normalization_profile_table)
+    {
+        sint32 result = vector_normal_profile(&source, &product);
+        *x = product.vx;
+        *y = product.vy;
+        *z = product.vz;
+        return result;
+    }
     sum = (uint32)((sint32)source.vx * source.vx + (sint32)source.vy * source.vy + (sint32)source.vz * source.vz);
     leading = vector_leading_zero_count(sum) & ~1u;
     normalized = leading < 24u ? sum >> (24u - leading) : sum << (leading - 24u);
@@ -2289,6 +2375,14 @@ sint32 VectorNormalS(VECTOR *input, SVECTOR *output)
     loaded.vy = (sint16)input->vy;
     loaded.vz = (sint16)input->vz;
     loaded.pad = 0;
+    if (normalization_profile_table)
+    {
+        sum = vector_normal_profile(&loaded, &product);
+        output->vx = (sint16)product.vx;
+        output->vy = (sint16)product.vy;
+        output->vz = (sint16)product.vz;
+        return sum;
+    }
     xport_gte_write_data(9u, (uint32)(sint32)loaded.vx);
     xport_gte_write_data(10u, (uint32)(sint32)loaded.vy);
     xport_gte_write_data(11u, (uint32)(sint32)loaded.vz);
@@ -2316,6 +2410,65 @@ sint32 VectorNormalS(VECTOR *input, SVECTOR *output)
     output->vy = (sint16)(product.vy >> shift);
     output->vz = (sint16)(product.vz >> shift);
     return sum;
+}
+
+sint32 MatrixNormal(MATRIX *input, MATRIX *output)
+{
+    VECTOR first, second, third;
+    SVECTOR normalized;
+    uint32 saved[3];
+    sint32 result;
+
+    if (!input || !output)
+        return 0;
+    first.vx = input->m[0][0];
+    first.vy = input->m[0][1];
+    first.vz = input->m[0][2];
+    second.vx = input->m[1][0];
+    second.vy = input->m[1][1];
+    second.vz = input->m[1][2];
+    saved[0] = xport_gte_read_control(0);
+    saved[1] = xport_gte_read_control(2);
+    saved[2] = xport_gte_read_control(4);
+    xport_gte_write_control(0, first.vx);
+    xport_gte_write_control(2, first.vy);
+    xport_gte_write_control(4, first.vz);
+    xport_gte_write_data(11, second.vz);
+    xport_gte_write_data(9, second.vx);
+    xport_gte_write_data(10, second.vy);
+    xport_gte_execute(0x178000C);
+    third.vx = xport_gte_read_data(25);
+    third.vy = xport_gte_read_data(26);
+    third.vz = xport_gte_read_data(27);
+    xport_gte_write_control(0, second.vx);
+    xport_gte_write_control(2, second.vy);
+    xport_gte_write_control(4, second.vz);
+    xport_gte_execute(0x178000C);
+    xport_gte_write_data(0, second.vx);
+    xport_gte_write_data(1, second.vy);
+    xport_gte_write_data(2, second.vz);
+    first.vx = xport_gte_read_data(25);
+    first.vy = xport_gte_read_data(26);
+    first.vz = xport_gte_read_data(27);
+    xport_gte_write_control(0, saved[0]);
+    xport_gte_write_control(2, saved[1]);
+    xport_gte_write_control(4, saved[2]);
+    VectorNormalS(&first, &normalized);
+    output->m[0][0] = normalized.vx;
+    output->m[0][1] = normalized.vy;
+    output->m[0][2] = normalized.vz;
+    second.vx = xport_gte_read_data(0);
+    second.vy = xport_gte_read_data(1);
+    second.vz = xport_gte_read_data(2);
+    VectorNormalS(&second, &normalized);
+    output->m[1][0] = normalized.vx;
+    output->m[1][1] = normalized.vy;
+    output->m[1][2] = normalized.vz;
+    result = VectorNormalS(&third, &normalized);
+    output->m[2][0] = normalized.vx;
+    output->m[2][1] = normalized.vy;
+    output->m[2][2] = normalized.vz;
+    return result;
 }
 
 VECTOR *OuterProduct0(VECTOR *left, VECTOR *right, VECTOR *output)
@@ -3469,45 +3622,44 @@ VECTOR *ApplyRotMatrix(SVECTOR *v, VECTOR *out)
 
 VECTOR *ApplyMatrixLV(MATRIX *m, VECTOR *v, VECTOR *out)
 {
-    sint32 high[3];
-    sint32 low[3];
-    sint32 input[3];
-    sint32 result[3];
-    sint32 row;
-    sint32 column;
+    uint32 controls[5];
+    uint32 input[3];
+    uint32 high[3];
+    uint32 low[3];
+    uint32 result[3];
+    uint32 index;
     if (!m || !v || !out)
         return out;
 
+    memcpy(controls, m, sizeof(controls));
+    for (index = 0; index < 5; ++index)
+        xport_gte_write_control(index, controls[index]);
     input[0] = v->vx;
     input[1] = v->vy;
     input[2] = v->vz;
-    for (column = 0; column < 3; ++column)
+    for (index = 0; index < 3; ++index)
     {
-        sint64 magnitude = input[column];
-        sint32 sign = 1;
-        if (magnitude < 0)
+        if ((sint32)input[index] < 0)
         {
-            magnitude = -magnitude;
-            sign = -1;
+            uint32 magnitude = 0 - input[index];
+            high[index] = 0 - (uint32)((sint32)magnitude >> 15);
+            low[index] = 0 - (magnitude & 0x7FFF);
         }
-        high[column] = sign * (sint32)(magnitude >> 15);
-        low[column] = sign * (sint32)(magnitude & 0x7fff);
-    }
-
-    for (row = 0; row < 3; ++row)
-    {
-        sint64 high_mac = 0;
-        sint64 low_mac = 0;
-        uint32 combined;
-        for (column = 0; column < 3; ++column)
+        else
         {
-            high_mac += (sint64)m->m[row][column] * high[column];
-            low_mac += (sint64)m->m[row][column] * low[column];
+            high[index] = (sint32)input[index] >> 15;
+            low[index] = input[index] & 0x7FFF;
         }
-        combined = ((uint32)high_mac << 3) + (uint32)mac_shift12(low_mac);
-        result[row] = (sint32)combined;
+        xport_gte_write_data(9 + index, high[index]);
     }
-
+    xport_gte_execute(0x4A41E012);
+    for (index = 0; index < 3; ++index)
+        high[index] = xport_gte_read_data(25 + index) << 3;
+    for (index = 0; index < 3; ++index)
+        xport_gte_write_data(9 + index, low[index]);
+    xport_gte_execute(0x4A49E012);
+    for (index = 0; index < 3; ++index)
+        result[index] = high[index] + xport_gte_read_data(25 + index);
     out->vx = result[0];
     out->vy = result[1];
     out->vz = result[2];
@@ -4749,9 +4901,14 @@ static void psx_native_vblank_poll(void)
         if (fields && (fields & 31u) == 0u)
             xport_poll();
     }
-    if (present_field && !vblank_wait_failed)
+    if (native_vblank_present && present_field && !vblank_wait_failed)
         gpu_present();
     native_vblank_polling = 0u;
+}
+
+void psx_native_set_vblank_present(sint32 enabled)
+{
+    native_vblank_present = enabled != 0;
 }
 
 void psx_native_poll_events(void)
@@ -6068,6 +6225,18 @@ void StopPAD(void)
 {
     PadStopCom();
     bios_pad_initialized = 0u;
+}
+
+void EnablePAD(void)
+{
+    bios_pad_initialized = 1u;
+    w_u32(0x74B8u, 1u);
+}
+
+void DisablePAD(void)
+{
+    bios_pad_initialized = 0u;
+    w_u32(0x74B8u, 0u);
 }
 
 uint32 ChangeClearPAD(uint32 mode)
@@ -7691,6 +7860,229 @@ uint32 *GsTMDfastF3GNL(uint32 primitive, uint32 vertices, uint32 normals, uint32
 {
     (void)normals;
     return gs_tmd_fast_gradient_nl(primitive, vertices, work, count, shift, ordering_table, scratch, 0);
+}
+
+static uint32 rcpoly_outside(uint32 first, uint32 second, uint32 third, uint32 scratch)
+{
+    uint32 depth0 = r_u32(first + 20);
+    uint32 depth1 = r_u32(second + 20);
+    uint32 depth2 = r_u32(third + 20);
+    uint32 near_depth = (uint32)((sint32)xport_gte_read_control(26) >> 1);
+    uint32 half_width, half_height;
+    sint32 center, bound, x0, x1, x2, y0, y1, y2;
+    if (depth0 < near_depth && depth1 < near_depth && depth2 < near_depth)
+        return 1;
+    center = (sint32)xport_gte_read_control(24) >> 16;
+    half_width = r_u32(scratch + 4) >> 1;
+    half_height = r_u32(scratch + 8) >> 1;
+    bound = (sint32)((uint32)center + half_width);
+    x0 = r_s16(first + 16);
+    x1 = r_s16(second + 16);
+    x2 = r_s16(third + 16);
+    if (bound < x0 && bound < x1 && bound < x2)
+        return 1;
+    bound = (sint32)((uint32)center - half_width);
+    if (x0 < bound && x1 < bound && x2 < bound)
+        return 1;
+    center = (sint32)xport_gte_read_control(25) >> 16;
+    y0 = r_s16(first + 18);
+    y1 = r_s16(second + 18);
+    y2 = r_s16(third + 18);
+    bound = (sint32)((uint32)center + half_height);
+    if (bound < y0 && bound < y1 && bound < y2)
+        return 1;
+    bound = (sint32)((uint32)center - half_height);
+    return y0 < bound && y1 < bound && y2 < bound;
+}
+
+static void rcpoly_midpoint_byte(uint32 node, uint32 first, uint32 second, uint32 third, uint32 offset)
+{
+    uint32 a = r_u8(first + offset);
+    uint32 b = r_u8(second + offset);
+    uint32 c = r_u8(third + offset);
+    w_u8(node + offset, (a + b) >> 1);
+    w_u8(node + 24 + offset, (b + c) >> 1);
+    w_u8(node + 48 + offset, (c + a) >> 1);
+}
+
+static uint32 *rcpoly_emit(uint32 *cursor, uint32 scratch, uint32 *ordering_slot, uint32 first, uint32 second, uint32 third, uint32 kind)
+{
+    uint32 words = kind == 0 ? 4 : kind == 1 ? 7 : kind == 2 ? 6 : 9;
+    uint32 *work = gs_tmd_work_buffer(cursor, words + 1);
+    uint32 a, b, c, color, previous, slot;
+    if (kind & 1)
+    {
+        a = r_u16(scratch + 12) << 16;
+        a += r_u16(first + 8);
+        b = r_u16(scratch + 14) << 16;
+        b += r_u16(second + 8);
+        c = r_u16(third + 8);
+        if (kind == 1)
+        {
+            color = r_u32(scratch + 16);
+            work[3] = a;
+            work[5] = b;
+            work[7] = c;
+            work[1] = color;
+        }
+        else
+        {
+            color = r_u8(scratch + 19);
+            work[3] = a;
+            work[6] = b;
+            work[9] = c;
+            w_u8(first + 15, color);
+        }
+    }
+    else if (kind == 0)
+        color = r_u32(scratch + 16);
+    else
+    {
+        color = r_u8(scratch + 19);
+        a = r_u32(first + 16);
+        w_u8(first + 15, color);
+    }
+    if (kind != 2)
+        a = r_u32(first + 16);
+    b = r_u32(second + 16);
+    c = r_u32(third + 16);
+    if (kind == 0)
+    {
+        work[2] = a;
+        work[3] = b;
+        work[4] = c;
+        work[1] = color;
+    }
+    else if (kind == 3)
+    {
+        work[2] = a;
+        work[5] = b;
+        work[8] = c;
+    }
+    else
+    {
+        work[2] = a;
+        work[4] = b;
+        work[6] = c;
+    }
+    slot = r_u32(scratch + 20);
+    previous = ordering_slot != NULL ? *ordering_slot : r_u32(slot);
+    if (ordering_slot != NULL)
+        *ordering_slot = gpu_packet_link((uintptr)work);
+    else
+        w_u32(slot, gpu_packet_link((uintptr)work));
+    previous |= words << 24;
+    if (kind & 2)
+    {
+        a = r_u32(first + 12);
+        b = r_u32(second + 12);
+        c = r_u32(third + 12);
+        work[1] = a;
+        work[kind == 2 ? 3 : 4] = b;
+        work[kind == 2 ? 5 : 7] = c;
+    }
+    work[0] = previous;
+    return work + words + 1;
+}
+
+static uint32 *rcpoly_recurse(uint32 *work, uint32 scratch, uint32 *ordering_slot, uint32 node, uint32 level, uint32 kind)
+{
+    uint32 first = r_u32(node + 72);
+    uint32 second = r_u32(node + 76);
+    uint32 third = r_u32(node + 80);
+    uint32 offset, next;
+    sint32 a, b, c;
+    if (rcpoly_outside(first, second, third, scratch))
+        return work;
+    for (offset = 0; offset < 6; offset += 2)
+    {
+        a = r_s16(first + offset);
+        b = r_s16(second + offset);
+        c = r_s16(third + offset);
+        w_u16(node + offset, (uint32)((a + b) >> 1));
+        w_u16(node + 24 + offset, (uint32)((b + c) >> 1));
+        w_u16(node + 48 + offset, (uint32)((c + a) >> 1));
+    }
+    gs_tmd_load_vector(node, 0);
+    gs_tmd_load_vector(node + 24, 1);
+    gs_tmd_load_vector(node + 48, 2);
+    if (kind == 3)
+        rcpoly_midpoint_byte(node, first, second, third, 8);
+    xport_gte_execute(0x280030);
+    if (kind & 1)
+    {
+        if (kind != 3)
+            rcpoly_midpoint_byte(node, first, second, third, 8);
+        rcpoly_midpoint_byte(node, first, second, third, 9);
+    }
+    if (kind & 2)
+    {
+        rcpoly_midpoint_byte(node, first, second, third, 12);
+        rcpoly_midpoint_byte(node, first, second, third, 13);
+        rcpoly_midpoint_byte(node, first, second, third, 14);
+    }
+    ++level;
+    if (r_u32(scratch) == level)
+    {
+        w_u32(node + 16, xport_gte_read_data(12));
+        w_u32(node + 40, xport_gte_read_data(13));
+        w_u32(node + 64, xport_gte_read_data(14));
+        work = rcpoly_emit(work, scratch, ordering_slot, r_u32(node + 76), node + 24, node, kind);
+        work = rcpoly_emit(work, scratch, ordering_slot, node, node + 24, node + 48, kind);
+        work = rcpoly_emit(work, scratch, ordering_slot, r_u32(node + 72), node, node + 48, kind);
+        return rcpoly_emit(work, scratch, ordering_slot, r_u32(node + 80), node + 48, node + 24, kind);
+    }
+    w_u32(node + 20, xport_gte_read_data(17));
+    w_u32(node + 44, xport_gte_read_data(18));
+    w_u32(node + 68, xport_gte_read_data(19));
+    w_u32(node + 16, xport_gte_read_data(12));
+    w_u32(node + 40, xport_gte_read_data(13));
+    w_u32(node + 64, xport_gte_read_data(14));
+    next = node + 88;
+    w_u32(next + 72, r_u32(node + 72));
+    w_u32(next + 76, node);
+    w_u32(next + 80, node + 48);
+    work = rcpoly_recurse(work, scratch, ordering_slot, next, level, kind);
+    w_u32(next + 72, r_u32(node + 76));
+    w_u32(next + 76, node + 24);
+    w_u32(next + 80, node);
+    work = rcpoly_recurse(work, scratch, ordering_slot, next, level, kind);
+    w_u32(next + 72, r_u32(node + 80));
+    w_u32(next + 76, node + 48);
+    w_u32(next + 80, node + 24);
+    work = rcpoly_recurse(work, scratch, ordering_slot, next, level, kind);
+    w_u32(next + 72, node);
+    w_u32(next + 76, node + 24);
+    w_u32(next + 80, node + 48);
+    return rcpoly_recurse(work, scratch, ordering_slot, next, level, kind);
+}
+
+uint32 *RCpolyF3(uint32 *work, uint32 scratch, uint32 *ordering_slot)
+{
+    if (r_u32(scratch) == 0)
+        abort();
+    return rcpoly_recurse(work, scratch, ordering_slot, scratch + 96, 0, 0);
+}
+
+uint32 *RCpolyFT3(uint32 *work, uint32 scratch, uint32 *ordering_slot)
+{
+    if (r_u32(scratch) == 0)
+        abort();
+    return rcpoly_recurse(work, scratch, ordering_slot, scratch + 96, 0, 1);
+}
+
+uint32 *RCpolyG3(uint32 *work, uint32 scratch, uint32 *ordering_slot)
+{
+    if (r_u32(scratch) == 0)
+        abort();
+    return rcpoly_recurse(work, scratch, ordering_slot, scratch + 96, 0, 2);
+}
+
+uint32 *RCpolyGT3(uint32 *work, uint32 scratch, uint32 *ordering_slot)
+{
+    if (r_u32(scratch) == 0)
+        abort();
+    return rcpoly_recurse(work, scratch, ordering_slot, scratch + 96, 0, 3);
 }
 
 void gs_subdivision_midpoint(uint32 destination, uint32 left, uint32 right)
@@ -12616,6 +13008,14 @@ uint32 VectorNormalSS(SVECTOR *source, SVECTOR *destination)
     loaded.vy = source->vy;
     loaded.vz = source->vz;
     loaded.pad = 0;
+    if (normalization_profile_table)
+    {
+        sum = (uint32)vector_normal_profile(&loaded, &product);
+        destination->vx = (sint16)product.vx;
+        destination->vy = (sint16)product.vy;
+        destination->vz = (sint16)product.vz;
+        return sum;
+    }
     input.vx = loaded.vx;
     input.vy = loaded.vy;
     input.vz = loaded.vz;
@@ -13096,6 +13496,92 @@ sint32 MemCardEndPSX(void)
     FlushCache();
     xport_bios_exit_critical();
     return (sint32)bios_interrupts_enabled;
+}
+
+MATRIX *CompMatrix(MATRIX *left, MATRIX *right, MATRIX *destination)
+{
+    const uint8 *left_bytes = (const uint8 *)left;
+    const uint8 *right_bytes = (const uint8 *)right;
+    uint8 *output = (uint8 *)destination;
+    uint32 rotation[5], column1[3], column2[3], column3[3];
+    uint32 word, first, second, third;
+    uint16 half;
+    sint16 signed_half;
+    sint32 translation[3], left_translation[3], result[3];
+
+    for (uint32 i = 0; i < 5; ++i)
+        memcpy(&rotation[i], left_bytes + 4 * i, sizeof(rotation[i]));
+    for (uint32 i = 0; i < 5; ++i)
+        xport_gte_write_control(i, rotation[i]);
+
+    memcpy(&half, right_bytes, sizeof(half));
+    memcpy(&second, right_bytes + 4, sizeof(second));
+    memcpy(&third, right_bytes + 12, sizeof(third));
+    first = half | (second & 0xFFFF0000u);
+    xport_gte_write_data(0, first);
+    xport_gte_write_data(1, third);
+    xport_gte_execute(0x486012);
+
+    memcpy(&half, right_bytes + 2, sizeof(half));
+    memcpy(&second, right_bytes + 8, sizeof(second));
+    memcpy(&signed_half, right_bytes + 14, sizeof(signed_half));
+    first = half | (second << 16);
+    third = (sint32)signed_half;
+    for (uint32 i = 0; i < 3; ++i)
+        column1[i] = xport_gte_read_data(9 + i);
+    xport_gte_write_data(0, first);
+    xport_gte_write_data(1, third);
+    xport_gte_execute(0x486012);
+
+    memcpy(&half, right_bytes + 4, sizeof(half));
+    memcpy(&second, right_bytes + 8, sizeof(second));
+    memcpy(&third, right_bytes + 16, sizeof(third));
+    first = half | (second & 0xFFFF0000u);
+    for (uint32 i = 0; i < 3; ++i)
+        column2[i] = xport_gte_read_data(9 + i);
+    xport_gte_write_data(0, first);
+    xport_gte_write_data(1, third);
+    xport_gte_execute(0x486012);
+
+    word = (column1[0] & 0xFFFF) | (column2[0] << 16);
+    memcpy(output, &word, sizeof(word));
+    word = (column1[2] & 0xFFFF) | (column2[2] << 16);
+    memcpy(output + 12, &word, sizeof(word));
+    for (uint32 i = 0; i < 3; ++i)
+        column3[i] = xport_gte_read_data(9 + i);
+    memcpy(output + 16, &column3[2], sizeof(column3[2]));
+
+    memcpy(&half, right_bytes + 20, sizeof(half));
+    memcpy(&second, right_bytes + 24, sizeof(second));
+    memcpy(&third, right_bytes + 28, sizeof(third));
+    first = half | (second << 16);
+    xport_gte_write_data(0, first);
+    xport_gte_write_data(1, third);
+    xport_gte_execute(0x486012);
+    word = (column3[0] & 0xFFFF) | (column1[1] << 16);
+    memcpy(output + 4, &word, sizeof(word));
+    word = (column2[1] & 0xFFFF) | (column3[1] << 16);
+    memcpy(output + 8, &word, sizeof(word));
+
+    for (uint32 i = 0; i < 3; ++i)
+        translation[i] = (sint32)xport_gte_read_data(25 + i);
+    for (uint32 i = 0; i < 3; ++i)
+        memcpy(&left_translation[i], left_bytes + 20 + 4 * i, sizeof(left_translation[i]));
+    for (uint32 i = 0; i < 3; ++i)
+    {
+        sint64 sum = (sint64)translation[i] + left_translation[i];
+        if (sum < INT32_MIN || sum > INT32_MAX)
+        {
+#ifndef NDEBUG
+            fprintf(stderr, "CompMatrix translation overflow\n");
+#endif
+            abort();
+        }
+        result[i] = (sint32)sum;
+    }
+    for (uint32 i = 0; i < 3; ++i)
+        memcpy(output + 20 + 4 * i, &result[i], sizeof(result[i]));
+    return destination;
 }
 
 MATRIX *CompMatrixLV(MATRIX *left, MATRIX *right, MATRIX *destination)

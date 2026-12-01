@@ -335,6 +335,36 @@ class ConvertVideoTests(unittest.TestCase):
                         'crfs': {'bin/DATA/INTRO.STR': crf}}}, 'test-ffmpeg')
             self.assertFalse(list((root/'bin/VIDEO').glob('*.mp4')))
 
+    def test_forced_reencode_preserves_old_output_until_new_decode_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'bin/DATA').mkdir(parents=True)
+            source = root/'bin/DATA/INTRO.STR'
+            source.write_bytes(movie())
+            config = {'video': {'frame_rate': 15}}
+            payloads = iter((b'Old encoding', b'Failed encoding', b'Reencoded output'))
+            def encode(command, log):
+                Path(command[-1]).write_bytes(next(payloads))
+                return ''
+            with mock.patch.object(convert_video, 'run_hidden_desktop', return_value=mock.Mock(stdout='FFmpeg test\n')), \
+                    mock.patch.object(convert_video, 'run', side_effect=encode), \
+                    mock.patch.object(convert_video, 'decoded_frames', return_value=2):
+                old = convert_video.convert(root, config, 'test-ffmpeg')
+                target = root/old['clips'][0]['output']
+                with mock.patch.object(convert_video, 'decoded_frames', return_value=1):
+                    with self.assertRaisesRegex(ValueError, 'frame count differs'):
+                        convert_video.convert(root, config, 'test-ffmpeg', force=True)
+                self.assertEqual(target.read_bytes(), b'Old encoding')
+                self.assertEqual(json.loads((root/'bin/VIDEO/manifest.json').read_text()), old)
+                fresh = convert_video.convert(root, config, 'test-ffmpeg', force=True)
+                self.assertEqual(target.read_bytes(), b'Reencoded output')
+                self.assertNotEqual(fresh['clips'][0]['sha256'], old['clips'][0]['sha256'])
+                self.assertEqual(json.loads((root/'bin/VIDEO/manifest.json').read_text()), fresh)
+                target.write_bytes(b'Modified by user')
+                with self.assertRaisesRegex(ValueError, 'modified MP4'):
+                    convert_video.convert(root, config, 'test-ffmpeg', force=True)
+                self.assertEqual(target.read_bytes(), b'Modified by user')
+
     def test_wrong_decoded_frame_count_never_publishes_mp4(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

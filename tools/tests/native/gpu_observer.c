@@ -1107,6 +1107,301 @@ static sint32 test_hd_raster_policy(void)
     return 1;
 }
 
+static void count_suspended_draw(void *context, const GpuDrawPrimitive *primitive)
+{
+    uint32 *draws = context;
+
+    if (primitive)
+        ++*draws;
+}
+
+static sint32 test_suspended_render_list(void)
+{
+    GpuRasterState state = {0, 0, 0, {8, 16, 15, 23}, {8, 16}}, after;
+    uint32 replace_offset[] = {0x01FFFFFF, 0xE5000000};
+    uint32 tile[] = {0x03FFFFFF, 0x600000FF, 0, 0x00020002};
+    uint32 mixed[] = {0x07FFFFFF, 0x600000FF, 0, 0x00020002,
+        0x80000000, 0x00100008, 0x00120008, 0x00010002};
+    PSX_RECT source = {8, 16, 2, 1};
+    uint32 readback = 0, draws = 0;
+    GpuRenderList *list = gpu_render_list_create();
+    sint32 result = 0;
+
+    memset(initial_vram, 0, sizeof(initial_vram));
+    if (!list || !gpu_import_raster(&state, initial_vram, sizeof(initial_vram)))
+        goto done;
+    gpu_set_draw_observer(count_suspended_draw, &draws);
+    if (!gpu_render_list_suspend(list) || gpu_get_raster())
+        goto done;
+    DrawPrim(tile);
+    DrawPrim(replace_offset);
+    if (!gpu_render_list_end(list) || !gpu_get_raster() || draws != 1 ||
+        memcmp(VRAM, initial_vram, sizeof(initial_vram)))
+        goto done;
+    if (!gpu_render_list_replay(list) || draws != 1 || VRAM[16 * GPU_VRAM_WIDTH + 8] != 31 ||
+        VRAM[15 * GPU_VRAM_WIDTH + 8] != 0)
+        goto done;
+    gpu_export_raster(&after);
+    if (after.offset[0] || after.offset[1] || after.area[0] != 8 || after.area[1] != 16)
+        goto done;
+
+    if (!gpu_import_raster(&state, initial_vram, sizeof(initial_vram)) || !gpu_render_list_suspend(list))
+        goto done;
+    DrawPrim(mixed);
+    if (gpu_render_list_end(list) || !gpu_get_raster() || draws != 2 ||
+        VRAM[18 * GPU_VRAM_WIDTH + 8] != 31 || VRAM[18 * GPU_VRAM_WIDTH + 9] != 31 ||
+        gpu_render_list_replay(list))
+        goto done;
+
+    if (!gpu_import_raster(&state, initial_vram, sizeof(initial_vram)) || !gpu_render_list_suspend(list))
+        goto done;
+    DrawPrim(tile);
+    if (StoreImage(&source, &readback) || readback != 0x001F001F || draws != 3 ||
+        gpu_render_list_end(list) || !gpu_get_raster())
+        goto done;
+    result = 1;
+    puts("PASS: suspended render-list replay preserves clip and offset, flushes before copy/readback and emits each draw once");
+
+done:
+    gpu_render_list_free(list);
+    gpu_set_draw_observer(NULL, NULL);
+    return result;
+}
+
+static GpuRenderList *fixture_barrier_list;
+static uint32 fixture_barrier_hits;
+
+static void restore_fixture_vram(const PSX_RECT *read, const PSX_RECT *write)
+{
+    if (!read || write || read->x != 8 || read->y != 16 || ++fixture_barrier_hits != 1 ||
+        !gpu_render_list_replay(fixture_barrier_list))
+        abort();
+}
+
+static sint32 test_render_list_read_barrier(void)
+{
+    GpuRasterState state = {0, 0, 0, {8, 16, 15, 23}, {8, 16}};
+    uint32 flat[] = {0x05FFFFFF, 0x280000FF, 0, 0x00000008, 0x00080000, 0x00080008};
+    PSX_RECT pixel_pair = {8, 16, 2, 1};
+    GpuRenderList *list = gpu_render_list_create();
+    uint32 readback = 0;
+    sint32 result = 0;
+
+    memset(initial_vram, 0, sizeof(initial_vram));
+    if (!list || !gpu_import_raster(&state, initial_vram, sizeof(initial_vram)) || !gpu_render_list_suspend(list))
+        goto done;
+    DrawPrim(flat);
+    if (!gpu_render_list_end(list) || memcmp(VRAM, initial_vram, sizeof(initial_vram)))
+        goto done;
+    fixture_barrier_list = list;
+    fixture_barrier_hits = 0;
+    gpu_set_vram_barrier(restore_fixture_vram);
+    if (!StoreImage(&pixel_pair, &readback) && readback == 0x001F001F && fixture_barrier_hits == 1)
+    {
+        result = 1;
+        puts("PASS: VRAM read barrier materializes pending drawing before StoreImage");
+    }
+
+done:
+    gpu_set_vram_barrier(NULL);
+    gpu_render_list_free(list);
+    return result;
+}
+
+static uint32 deferred_prepare_count, deferred_release_count;
+static const uint32 deferred_packets[] = {
+    0x05ffffff,0x280000ff,0,8,0x00080000,0x00080008,
+    0x05ffffff,0x2800ff00,4,12,0x00080004,0x0008000c};
+
+static sint32 prepare_fixture_packets(const void *source, size_t bytes, const uint32 **packets, size_t *words)
+{
+    static const uint32 malformed[] = {0x7fffffff,0x280000ff};
+    static const uint32 transfer[] = {0x03ffffff,0x020000ff,0,0x00010001};
+    uint32 mode;
+
+    if (bytes != sizeof(mode))
+        return 0;
+    memcpy(&mode,source,sizeof(mode));
+    ++deferred_prepare_count;
+    *packets = mode == 2 ? malformed : mode == 3 ? transfer : deferred_packets;
+    *words = mode == 2 ? 2 : mode == 3 ? 4 : mode == 4 ? 5 : mode == 5 ? 0 : sizeof(deferred_packets)/sizeof(*deferred_packets);
+    return mode != 1;
+}
+
+static void release_fixture_packets(const void *source, size_t bytes)
+{
+    if (source && bytes == sizeof(uint32))
+        ++deferred_release_count;
+}
+
+static sint32 test_deferred_packet_groups(void)
+{
+    GpuRenderList *list = gpu_render_list_create();
+    GpuRasterState state = {0,0,0,{0,0,31,31},{0,0}};
+    uint32 markers[2] = {0,0x00ffffff};
+    sint32 result = 0;
+
+    deferred_prepare_count = deferred_release_count = 0;
+    if (!list || !gpu_register_packet_range(markers,sizeof(markers)))
+        goto done;
+    for(uint32 mode=0;mode<7;++mode)
+    {
+        uint32 before = deferred_prepare_count;
+
+        memset(initial_vram,0,sizeof(initial_vram));
+        if(!gpu_import_raster(&state,initial_vram,sizeof(initial_vram)) || !gpu_render_list_suspend(list))
+            goto done;
+        markers[0]=gpu_packet_link((uintptr_t)(markers+1));
+        if(!gpu_render_list_defer_packets(list,markers,0x123,1,&mode,sizeof(mode),prepare_fixture_packets,release_fixture_packets))
+            goto done;
+        if(gpu_render_list_defer_packets(list,markers,0,0,&mode,sizeof(mode),prepare_fixture_packets,release_fixture_packets))
+            goto done;
+        if(mode!=6)DrawOTag(markers);
+        if(!gpu_render_list_end(list) || deferred_prepare_count!=before || memcmp(VRAM,initial_vram,sizeof(initial_vram)))
+            goto done;
+        if(gpu_render_list_replay(list)!=(mode==0||mode>=5))
+            goto done;
+        if(mode==0)
+        {
+            if(deferred_prepare_count!=before+1 || VRAM[2*GPU_VRAM_WIDTH+2]!=31 || VRAM[2*GPU_VRAM_WIDTH+6]!=(31<<5))
+                goto done;
+            if(!gpu_render_list_replay(list)||deferred_prepare_count!=before+1)
+                goto done;
+        }
+        else if(memcmp(VRAM,initial_vram,sizeof(initial_vram)))
+            goto done;
+        if(mode==6&&deferred_prepare_count!=before)
+            goto done;
+    }
+    // an unsupported operation materializes a suspended prefix through the same lazy path
+    memset(initial_vram,0,sizeof(initial_vram));
+    if(!gpu_import_raster(&state,initial_vram,sizeof(initial_vram))||!gpu_render_list_suspend(list))goto done;
+    uint32 mode=0,readback=0;
+    PSX_RECT pixel={2,2,1,1};
+    if(!gpu_render_list_defer_packets(list,markers,0,0,&mode,sizeof(mode),prepare_fixture_packets,release_fixture_packets))goto done;
+    DrawOTag(markers);
+    if(StoreImage(&pixel,&readback)||((readback&0xffff)!=31)||gpu_render_list_end(list))goto done;
+    result=1;
+done:
+    gpu_render_list_free(list);
+    if(result && deferred_release_count!=8)result=0;
+    if(result)puts("PASS: lazy packet groups preserve ordered overlap,empty/absent markers,repeated replay and retained source release;malformed/transfer/failed preparation leaves VRAM intact;suspended readback materializes prefix");
+    return result;
+}
+
+static sint32 test_render_list_texture_history(void)
+{
+    GpuRasterState state = {0, 0, 0, {8, 16, 15, 23}, {8, 16}};
+    uint32 mode16[] = {0x01FFFFFF, 0xE1000102};
+    uint32 mode4[] = {0x01FFFFFF, 0xE1000003};
+    uint32 direct[] = {0x04FFFFFF, 0x65000000, 0, 0, 0x00010001};
+    uint32 indexed[] = {0x04FFFFFF, 0x65000000, 1, 0x00100000, 0x00010001};
+    const uint32 output = 16 * GPU_VRAM_WIDTH + 8;
+    const uint16 direct_colors[] = {0x001F, 0x7C00, 0x4210};
+    const uint16 palette_colors[] = {0x03E0, 0x7FFF, 0x000F};
+    GpuRenderList *lists[] = {gpu_render_list_create(), gpu_render_list_create()};
+    sint32 result = 0;
+
+    memset(initial_vram, 0, sizeof(initial_vram));
+    if (!lists[0] || !lists[1] || !gpu_import_raster(&state, initial_vram, sizeof(initial_vram)))
+        goto done;
+    for (uint32 i = 0; i < 3; ++i)
+    {
+        GpuRenderList *list = lists[i & 1];
+        VRAM[128] = direct_colors[i];
+        VRAM[192] = (uint16)(i + 1);
+        VRAM[257 + i] = palette_colors[i];
+        if (i == 2)
+        {
+            if (!gpu_render_list_preserve_texture(lists[0], 128, 0))
+                goto done;
+            for (uint32 age = 0; age < 2; ++age)
+            {
+                if (!gpu_render_list_replay(lists[age]) || VRAM[output] != direct_colors[age] ||
+                    VRAM[output + 1] != palette_colors[age] || VRAM[128] != direct_colors[i] ||
+                    VRAM[192] != 3 || VRAM[259] != palette_colors[i])
+                    goto done;
+            }
+        }
+        if (!gpu_render_list_suspend(list))
+            goto done;
+        DrawPrim(mode16);
+        DrawPrim(direct);
+        DrawPrim(mode4);
+        DrawPrim(indexed);
+        if (!gpu_render_list_end(list))
+            goto done;
+        if (i < 2 && (!gpu_render_list_preserve_texture(list, 128, 0) ||
+            !gpu_render_list_preserve_texture(list, 192, 0) || !gpu_render_list_preserve_texture(list, 256, 0)))
+            goto done;
+    }
+    if (gpu_render_list_replay(lists[0]) && VRAM[output] == direct_colors[2] && VRAM[output + 1] == palette_colors[2])
+    {
+        result = 1;
+        puts("PASS: render-list texture history preserves direct and indexed colors without changing VRAM");
+    }
+
+done:
+    gpu_render_list_free(lists[0]);
+    gpu_render_list_free(lists[1]);
+    return result;
+}
+
+static sint32 fixture_draw_only(void *context, const void *packet)
+{
+    return packet == context;
+}
+
+static void fixture_observe_wide(void *context, const GpuDrawPrimitive *primitive)
+{
+    uint32 *wide = context;
+    if (primitive && (primitive->flags & GPU_DRAW_OBSERVE_ONLY))
+        ++*wide;
+}
+
+static sint32 test_observe_only_polygons(void)
+{
+    GpuRasterState state = {0x0102, 0, 0, {8, 16, 15, 23}, {8, 16}}, after;
+    static uint32 packets[] = {0, 0x25000000, 0x00040004, 0, 0x00040007, 0x01030000, 0x00070004, 0,
+        0x04FFFFFF, 0x65000000, 0, 0, 0x00010001};
+    GpuRenderList *list = gpu_render_list_create();
+    const uint32 sprite = 16 * GPU_VRAM_WIDTH + 8;
+    const uint32 wide_pixel = 20 * GPU_VRAM_WIDTH + 12;
+    uint32 wide = 0;
+    sint32 result = 0;
+
+    memset(initial_vram, 0, sizeof(initial_vram));
+    initial_vram[128] = 0x001F;
+    initial_vram[192] = 0x7C00;
+    if (!list || !gpu_import_raster(&state, initial_vram, sizeof(initial_vram)) ||
+        !gpu_register_packet_range(packets, sizeof(packets)))
+        goto done;
+    packets[0] = 0x07000000 | gpu_packet_link((uintptr_t)(packets + 8));
+    gpu_set_draw_observer(fixture_observe_wide, &wide);
+    gpu_set_draw_only_filter(fixture_draw_only, packets);
+    if (!gpu_render_list_suspend(list))
+        goto done;
+    DrawOTag(packets);
+    if (!gpu_render_list_end(list) || wide != 1 || VRAM[sprite] || VRAM[wide_pixel] ||
+        !gpu_render_list_replay(list) || VRAM[sprite] != 0x001F || VRAM[wide_pixel])
+        goto done;
+    gpu_set_draw_observer(NULL, NULL);
+    VRAM[sprite] = 0;
+    DrawOTag(packets);
+    gpu_export_raster(&after);
+    if (VRAM[sprite] == 0x001F && !VRAM[wide_pixel] && after.draw_mode == state.draw_mode)
+    {
+        result = 1;
+        puts("PASS: observe-only polygons preserve OG pixels, draw state and deferred replay");
+    }
+
+done:
+    gpu_set_draw_only_filter(NULL, NULL);
+    gpu_set_draw_observer(NULL, NULL);
+    gpu_render_list_free(list);
+    return result;
+}
+
 static int test_vram_invalidation(void)
 {
     PSX_RECT rect = {32, 499, 2, 1};
@@ -1143,9 +1438,22 @@ static int test_vram_invalidation(void)
     return 1;
 }
 
+static void fixture_observe_fill(void *context, const GpuDrawPrimitive *primitive)
+{
+    uint16 *pixels = context;
+    if (!primitive || primitive->count != 4 || primitive->flags || primitive->mask)
+        abort();
+    uint32 rgb = primitive->vertex[0].rgb;
+    uint16 color = (uint16)((rgb >> 19 & 31u) | (rgb >> 6 & 0x3E0u) | (rgb << 7 & 0x7C00u));
+    for (sint32 y = primitive->clip[1]; y < primitive->clip[3]; ++y)
+        for (sint32 x = primitive->clip[0]; x < primitive->clip[2]; ++x)
+            pixels[y * GPU_VRAM_WIDTH + x] = color;
+}
+
 static sint32 test_gp0_fill(void)
 {
     static uint16 expected[GPU_VRAM_WIDTH * GPU_VRAM_HEIGHT];
+    static uint16 observed[GPU_VRAM_WIDTH * GPU_VRAM_HEIGHT];
     const uint32 rectangles[][4] = {{0, 0, 640, 256}, {1, 1, 1, 1}, {15, 511, 17, 2}, {31, 1023, 15, 3}, {1023, 511, 17, 2}, {1008, 510, 1023, 3}, {0, 0, 0, 4}, {0, 0, 16, 0}, {0, 0, 1024, 4}, {0, 0, 16, 512}, {65535, 65535, 65535, 65535}};
     const uint32 colors[] = {0, 0xffffff, 0x87a3d9};
     uint32 index, color_index, interlace, raster, version, row, column;
@@ -1186,8 +1494,13 @@ static sint32 test_gp0_fill(void)
                     packet[2] = rectangles[index][0] | (rectangles[index][1] << 16);
                     packet[3] = rectangles[index][2] | (rectangles[index][3] << 16);
                     version = gpu_vram_version();
+                    memcpy(observed, initial_vram, sizeof(observed));
+                    gpu_set_draw_observer(fixture_observe_fill, observed);
+                    gpu_observe_vram_fills(1);
                     DrawPrim(packet);
-                    if (memcmp(VRAM, expected, sizeof(expected)) || (width && height && gpu_vram_version() == version))
+                    gpu_set_draw_observer(NULL, NULL);
+                    if (memcmp(VRAM, expected, sizeof(expected)) || memcmp(observed, expected, sizeof(expected)) ||
+                        (width && height && gpu_vram_version() == version))
                         return 0;
                 }
     }
@@ -1525,6 +1838,78 @@ static sint32 test_startup_graph_reset(void)
     return 1;
 }
 
+typedef struct FIXTURE_LINKED_TAGS
+{
+    const uint32 *first;
+    uint32 tags, draws, events[3];
+} FIXTURE_LINKED_TAGS;
+
+static void fixture_observe_tag(void *context, const uint32 *tag)
+{
+    FIXTURE_LINKED_TAGS *seen = context;
+
+    if (seen->tags < 2)
+        seen->events[seen->tags] = (uint32)(tag - seen->first);
+    ++seen->tags;
+}
+
+static void fixture_observe_tag_draw(void *context, const GpuDrawPrimitive *primitive)
+{
+    FIXTURE_LINKED_TAGS *seen = context;
+
+    if (primitive) {
+        seen->events[2] = seen->tags;
+        ++seen->draws;
+    }
+}
+
+static sint32 test_native_linked_tags(void)
+{
+    static uint32 packets[] = {0, 0x03ffffff, 0x600000ff, 0x00040004, 0x00020002};
+    GpuRasterState state = {0x0100, 0, 0, {0, 0, 15, 15}, {0, 0}}, after;
+    FIXTURE_LINKED_TAGS seen = {.first = packets};
+    GpuRenderList *list = gpu_render_list_create();
+    sint32 result = 0;
+
+    memset(initial_vram, 0, sizeof(initial_vram));
+    if (!list || !gpu_import_raster(&state, initial_vram, sizeof(initial_vram)) ||
+        !gpu_register_packet_range(packets, sizeof(packets)))
+        goto done;
+    packets[0] = gpu_packet_link((uintptr_t)(packets + 1));
+    gpu_set_linked_tag_observer(fixture_observe_tag, &seen);
+    gpu_set_draw_observer(fixture_observe_tag_draw, &seen);
+    if (!gpu_render_list_suspend(list))
+        goto done;
+    DrawOTag(packets);
+    if (!gpu_render_list_end(list))
+        goto done;
+    gpu_export_raster(&after);
+    if (seen.tags != 2 || seen.draws != 1 || seen.events[0] || seen.events[1] != 1 ||
+        seen.events[2] != 2 || memcmp(&state, &after, sizeof(state)) ||
+        VRAM[4 * GPU_VRAM_WIDTH + 4])
+        goto done;
+    if (!gpu_render_list_replay(list) || seen.tags != 2 || VRAM[4 * GPU_VRAM_WIDTH + 4] != 0x001f)
+        goto done;
+    uint32 *guest = psx_addr(0x14f00u, sizeof(*guest));
+
+    *guest = 0x00ffffffu;
+    DrawOTag(guest);
+    if (seen.tags != 2)
+        goto done;
+    gpu_set_linked_tag_observer(NULL, NULL);
+    gpu_set_draw_observer(NULL, NULL);
+    DrawOTag(packets);
+    if (seen.tags != 2 || seen.draws != 1)
+        goto done;
+    result = 1;
+    puts("PASS: native linked tags preserve empty boundaries, command order, replay and default GPU state");
+done:
+    gpu_set_linked_tag_observer(NULL, NULL);
+    gpu_set_draw_observer(NULL, NULL);
+    gpu_render_list_free(list);
+    return result;
+}
+
 int main(void)
 {
     GpuPsyqStateBinding binding = {0x13000u, 0x13100u, 0x13200u, 0x13201u, 0x13204u, 0x13300u};
@@ -1533,6 +1918,7 @@ int main(void)
     DRAWENV *guest_draw = psx_addr(0x14100u, sizeof(DRAWENV));
     uint32 *root = psx_addr(0x10000u, 4);
     uint32 *terminal = psx_addr(0x10018u, 16);
+    if (getenv("XPORT_GPU_DEFERRED_PACKETS_ONLY")) return test_deferred_packet_groups() ? 0 : 91;
     if (getenv("XPORT_GPU_GOURAUD_ONLY"))
     {
         if (!test_gouraud_line())
@@ -1880,6 +2266,16 @@ int main(void)
         return 63;
     if (!test_frame_present_boundary())
         return 66;
+    if (!test_suspended_render_list())
+        return 73;
+    if (!test_deferred_packet_groups())
+        return 91;
+    if (!test_render_list_read_barrier())
+        return 74;
+    if (!test_render_list_texture_history())
+        return 75;
+    if (!test_observe_only_polygons())
+        return 76;
     if (!test_hd_raster_policy())
         return 64;
     if (!test_vram_invalidation())
@@ -1892,6 +2288,8 @@ int main(void)
         return 70;
     if (!test_native_mask_modes())
         return 72;
+    if (!test_native_linked_tags())
+        return 77;
     puts("PASS: native E6 mask force/check, source STP blending, primitive paths, port and reset");
     puts("PASS: SetDrawLoad native packet construction, deferred OT execution, upload order and VRAM wrapping");
     puts("PASS: GP0(02) RGB555, alignment, rounding, zero dimensions, XY wrap, full VRAM, disabled raster, clipping/mask independence, interlace and draw-to-display override");

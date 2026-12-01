@@ -1,7 +1,19 @@
 # Refactor workflow details
 
 Task lifecycle: [REFACTOR.md](REFACTOR.md). Read only the affected section. Numeric, layout and ownership contracts: [REFACTORING_CONTRACTS.md](REFACTORING_CONTRACTS.md). Build decisions are owned by [BUILD_POLICY.md](BUILD_POLICY.md).
+## Original memory errors
+
+Original code may appear stable because an out-of-bounds access lands in writable neighboring storage or because the original layout masks a lifetime or initialization error. Native refactor must correct confirmed defects, not reconstruct accidental memory corruption or recreate the old layout to tolerate it. This is an authorized original-game repair, recorded in the existing bug registry; ordinary valid-input behavior remains unchanged.
+
+Separate the unsafe operation from its gameplay reachability. A concrete static counterexample can establish an invalid access without proving that normal play reaches its inputs. State that distinction in the evidence; do not require exhaustive physics or whole-state-space analysis merely to justify a narrow boundary guard. Prefer an established owner/extent check and the smallest justified behavior for an invalid operation, such as omitting an out-of-range graphics primitive. Do not invent gameplay tuning or silently clamp unrelated state.
+
+Where the intended invariant or suspected defect is not established, add a diagnostic XASSERT at the relevant producer/consumer boundary and retain the uncertainty. Assertions must have no side effects. XASSERT disappears in Release, so a confirmed unsafe access also needs an ordinary Release guard; an assertion alone is not its repair. Preserve narrower explicit user decisions until superseded, and do not reopen settled gameplay families solely to hunt hypothetical bugs.
+
 ## Memory access index
+
+`X index_access --owner-candidates --limit 100 --output status/refactoring/memory-owner-candidates.json` emits a ranked replacement worklist from the same current-source SQLite cache. Use `--range 0x80000000:0x200000` to focus on DRAM globals; default scope also includes scratchpad. Repeat ranges/functions or use `--root` to narrow discovery. Each candidate retains all observed sites, source hashes, readers/writers, access widths, argument witnesses, overlapping bulk dependencies and lexical native-field cooccurrence hints. The score favors observed direct scalar reduction, with penalties for multiple writers, loans and bulk overlap; it is not semantic confidence. `--limit` caps candidate lists, not sites within a returned candidate; totals and returned direct-site counts distinguish full inventory from the selected batch.
+
+Only strictly overlapping known spans are joined; adjacent globals stay separate. Spans over 256 bytes remain bulk dependencies instead of merging independent globals. Dynamic additive expressions with one explicit fixed guest base are emitted separately as `dynamic_base_candidates` with unknown extent; index domains, aliasing and allocation bounds remain unproved. Views are unknown-effect loans, not definite writes. MMIO is not a DRAM owner. DRAM mirrors normalize to physical addresses, but overlay/image lifetimes are not separated. Native-field hints are cooccurrences, not inferred types or ownership. Before replacements review the actual owner, init/reset/release, dynamic aliases, overlay lifetime and original semantics; missing indexed writers do not prove immutable data or absent writers.
 
 Start a new ownership inventory with `X index_access --triage --limit 10`; do not restart an existing inventory on adoption or policy changes. Use `X index_access --range ADDRESS:SIZE --dependencies` for overlapping writers and argument call chains. Use PS1 addresses for DRAM and offsets for scratchpad. Batch queries with repeated `--range` or `--function`.
 

@@ -485,6 +485,9 @@ def validate_gp_config(root, profile):
     if type(gp) is not int or not 0 < gp <= 0xffffffff:
         raise ValueError('IDA config requires a reviewed nonzero runtime GP')
     evidence = profile.get('gp_evidence')
+    if isinstance(evidence, dict) and evidence.get('source') == 'inherited_reviewed_overlay':
+        from overlay_gp_reviewed import validate as validate_reviewed_overlay
+        return validate_reviewed_overlay(root, profile, evidence)
     if isinstance(evidence, dict) and evidence.get('source') == 'inherited_archive_loader':
         from overlay_gp_archive import validate as validate_archive_loader
         return validate_archive_loader(root, profile, evidence)
@@ -951,6 +954,9 @@ def validate_similarity(root):
     validator = importlib.reload(validator)
     database = project_path(root, config, 'analysis_database', 'status/analysis.sqlite')
     with sqlite3.connect(database.as_uri()+'?mode=ro', uri=True) as db:
+        if config.get('analysis', {}).get('function_queue') in ('unique_exact_bodies', 'operand_templates'):
+            from function_work_units import validate
+            return validate(db, root, config)
         return validator.validate(db)
 
 

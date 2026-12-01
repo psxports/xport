@@ -22,6 +22,39 @@ def _owned(root, value):
     return path
 
 
+def zero_filled_reservations(root, project):
+    reference = project.get('analysis', {}).get('decompilation_exclusions')
+    if reference is None:
+        return {}
+    document = _read(_owned(root, reference))
+    result = {}
+    for row in document.get('removals', []):
+        if row.get('accounting_kind') != 'zero_filled_overlay_reservation':
+            continue
+        if row.get('reason') != 'user_removal' or not row.get('authorization', '').strip() or not row.get('evidence'):
+            raise ValueError('Reservation correction requires explicit authorization and evidence')
+        for item in row['evidence']:
+            if _digest(_owned(root, item['path'])) != item['sha256']:
+                raise ValueError('Reservation correction evidence changed')
+        key = row['image'], row['address']
+        if key in result:
+            raise ValueError('Duplicate zero-filled reservation')
+        result[key] = row
+    return result
+
+
+def validate_zero_filled_reservation(function, review):
+    instructions = function.get('raw_instructions', [])
+    body = b''.join(bytes.fromhex(row['bytes']) for row in instructions)
+    addresses = [address for start, end in function.get('chunks', []) for address in range(start, end, 4)]
+    if (not body or any(body) or function.get('sha256') != review.get('sha256') or
+            len(body) != function.get('size') or not addresses or
+            addresses != [row['address'] for row in instructions] or
+            any(len(bytes.fromhex(row['bytes'])) != 4 for row in instructions) or
+            hashlib.sha256(body).hexdigest() != function['sha256']):
+        raise ValueError('Reservation correction does not match a complete zero-filled original body')
+
+
 def validate_nop_chunk_normalization(original, current, raw, load, review, image):
     """Validate unchanged body coverage around an entry's unreachable NOP gap"""
     if (review.get('schema') != 1 or review.get('kind') != 'unreachable_nop_chunk_gap' or
@@ -96,7 +129,7 @@ def select_exports(root, project):
         if len(matches) != 1:
             raise ValueError('Missing unique accepted IDA index image')
         accepted = matches[0]
-        configs = _owned(root, project['paths']['ida_configs'])
+        configs = startup._ida_config_directory(root, project, binding.get('config_root'))
         manifest = startup.verify_ida_image(root, destination, configs, image)
         for key in ('functions', 'config', 'config_sha256', 'files'):
             if manifest[key] != accepted.get(key):
@@ -149,7 +182,7 @@ def select_exports(root, project):
         for row in functions:
             words = row['raw_instructions']
             previous_end = -1
-            for start, end in row['chunks']:
+            for start, end in sorted(row['chunks']):
                 if (type(start) is not int or type(end) is not int or
                         start % 4 or end % 4 or start >= end or start < previous_end):
                     raise ValueError('Invalid supplemental IDA index chunk')
@@ -172,7 +205,55 @@ def select_exports(root, project):
         if image in exports:
             raise ValueError('Additional IDA image duplicates an existing index input')
         exports[image] = folder
+    image_selection = project.get('analysis', {}).get('index_images')
+    if image_selection is not None:
+        if (not isinstance(image_selection, list) or not image_selection or
+                any(not isinstance(image, str) for image in image_selection) or
+                len(set(image_selection)) != len(image_selection)):
+            raise ValueError('Original index image selection requires unique image names')
+        missing = sorted(set(image_selection) - set(exports))
+        if missing:
+            raise ValueError('Selected original index images are missing: ' + ', '.join(missing))
+        exports = {image: exports[image] for image in image_selection}
     return [exports[image] for image in sorted(exports)]
+
+
+def pseudocode_paths(root, project, image, folder, functions):
+    """preserve hash-bound canonical pseudocode when a supplemental rerun failed"""
+    paths = {row['address']: folder / row['pseudocode'] if row.get('pseudocode') else None
+             for row in functions}
+    selected = [item for item in project.get('analysis', {}).get('index_exports', [])
+                if item.get('image') == image and item.get('pseudocode_fallbacks')]
+    if not selected:
+        return paths
+    if len(selected) != 1:
+        raise ValueError('Duplicate pseudocode fallback selection')
+    binding = selected[0]
+    ref = binding['pseudocode_fallbacks']
+    manifest = _owned(root, ref.get('path'))
+    if not manifest.is_relative_to(root / 'status') or _digest(manifest) != ref.get('sha256'):
+        raise ValueError('Pseudocode fallback manifest changed')
+    canonical = _owned(root, project['paths']['ida_exports']) / image
+    baseline = canonical / 'functions.json'
+    if _digest(baseline) != binding.get('canonical_functions_sha256'):
+        raise ValueError('Pseudocode fallback baseline changed')
+    old = {row['address']: row for row in _read(baseline)}
+    current = {row['address']: row for row in functions}
+    seen = set()
+    for row in _read(manifest):
+        address = row['address']
+        if address in seen or address not in old or address not in current:
+            raise ValueError('Invalid pseudocode fallback identity')
+        seen.add(address)
+        if any(old[address][key] != current[address][key] for key in ('sha256', 'size', 'end', 'chunks')):
+            raise ValueError('Pseudocode fallback original body changed')
+        path = _owned(root, row.get('path'))
+        if (not old[address].get('pseudocode') or path != (canonical / old[address]['pseudocode']).resolve()
+                or _digest(path) != row.get('sha256')):
+            raise ValueError('Pseudocode fallback artifact changed')
+        if paths[address] is None:
+            paths[address] = path
+    return paths
 
 
 def index_profile(root, project, image):
@@ -183,6 +264,14 @@ def index_profile(root, project, image):
         raise ValueError('Duplicate additional IDA image profile')
     if matches:
         return _owned(Path(root).resolve(), matches[0].get('config'))
+    selected = [item for item in project.get('analysis', {}).get('index_exports', [])
+                if item.get('image') == image]
+    if len(selected) > 1:
+        raise ValueError('Duplicate supplemental IDA image profile')
+    if selected and selected[0].get('config_root'):
+        import startup
+        return startup._ida_config_directory(Path(root).resolve(), project,
+                                             selected[0]['config_root']) / (image + '.json')
     return _owned(Path(root).resolve(), project.get('paths', {}).get('ida_configs', 'tools/ida')) / (image + '.json')
 
 
@@ -224,7 +313,8 @@ def validate_additional_export(root, binding):
         raise ValueError('Additional IDA image identity mismatch')
     reported_profile = report.get('config')
     inherited_thread = profile.get('gp_evidence', {}).get('source') == 'inherited_thread_resource_loader'
-    if inherited_thread and isinstance(reported_profile, dict):
+    reviewed_overlay = profile.get('gp_evidence', {}).get('source') == 'inherited_reviewed_overlay'
+    if (inherited_thread or reviewed_overlay) and isinstance(reported_profile, dict):
         reported_profile = json.loads(json.dumps(reported_profile))
         reported_profile.pop('output', None)
         reported_profile.pop('rebuild', None)
@@ -242,7 +332,7 @@ def validate_additional_export(root, binding):
     if _digest(original) != binding.get('original_sha256'):
         raise ValueError('Additional IDA original image changed')
     raw, seen = original.read_bytes(), set()
-    if inherited_thread:
+    if inherited_thread or reviewed_overlay:
         import startup
         startup.validate_gp_config(root, profile)
     else:

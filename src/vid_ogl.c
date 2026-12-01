@@ -47,6 +47,7 @@ struct VID_TARGET
     VID_TARGET *next;
     VID_TEXTURE *texture, *depth_texture, *surface_texture;
     uint32 framebuffer, depth, refs, released, ready;
+    uint32 stencil;
     uint32 fixed_width, fixed_height, face, completed_faces;
     uint32 *framebuffers;
     uint32 framebuffer_count, storage_valid;
@@ -107,13 +108,23 @@ typedef struct VID_DRAW
     VID_MATERIAL *material;
     VID_MATERIAL_DATA data;
     VID_RECT viewport;
+    VID_RECT source_region;
     uint32 first, count;
     VID_SAMPLE *sample;
+    VID_TARGET *capture;
     float fog[12];
+    float clear[4];
     float sample_x, sample_y;
     const float *uniforms;
     uint32 uniform_count;
 } VID_DRAW;
+
+enum
+{
+    VID_RECORD_BLIT_TARGET = 5,
+    VID_RECORD_CAPTURE_TARGET,
+    VID_RECORD_CLEAR_VIEWPORT
+};
 
 #if defined(AP_WEB)
     #include <emscripten.h>
@@ -859,7 +870,7 @@ static sint32 vid_target_storage(VID_TARGET *target, uint32 width, uint32 height
     else if (texture->format != VID_DEPTH24)
     {
         glBindRenderbuffer(GL_RENDERBUFFER, target->depth);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+        glRenderbufferStorage(GL_RENDERBUFFER, target->stencil ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT24, width, height);
     }
     if (target->surface_texture)
     {
@@ -893,7 +904,7 @@ static sint32 vid_target_storage(VID_TARGET *target, uint32 width, uint32 height
             if (target->depth_texture)
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, target->depth_texture->cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face : GL_TEXTURE_2D, target->depth_texture->object, 0);
             else
-                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, target->depth);
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, target->stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, target->depth);
         }
         if (target->surface_texture)
         {
@@ -972,6 +983,7 @@ static void vid_target_mip_written(VID_TARGET *target, uint32 level)
 static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame_width, sint32 frame_height)
 {
     sint32 width, height;
+    sint32 draw_failed = 0;
     GLint previous_read = 0, previous_draw = 0;
 
     const VID_MATERIAL_DATA *pass = NULL;
@@ -979,6 +991,7 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
     VID_RECT applied_viewport = {0};
     uint32 viewport_valid = 0, applied_cull = UINT32_MAX, applied_depth = UINT32_MAX, applied_surface = UINT32_MAX;
     uint32 applied_write = UINT32_MAX, applied_blend = UINT32_MAX;
+    uint32 applied_compare = UINT32_MAX, applied_mask = 0;
     uint32 applied_offset = UINT32_MAX;
     float applied_offset_slope = 0, applied_offset_units = 0;
     GLuint applied_program = 0, applied_array = 0, applied_indices = UINT32_MAX;
@@ -1031,7 +1044,14 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
     glDisable(GL_SCISSOR_TEST);
     glDepthMask(GL_TRUE);
     glClearColor(clear[0], clear[1], clear[2], 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    uint32 clear_flags = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT;
+    if (frame_target && frame_target->stencil && !frame_target_mip)
+    {
+        glStencilMask(1);
+        glClearStencil(0);
+        clear_flags |= GL_STENCIL_BUFFER_BIT;
+    }
+    glClear(clear_flags);
     if (frame_target && !frame_target_mip && frame_target->surface_texture)
     {
         const float zero[4] = {0};
@@ -1071,12 +1091,56 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
             viewport.w = right - viewport.x;
             viewport.h = bottom - viewport.y;
         }
+        if (draws->capture)
+        {
+            const sint32 capture = draws->pass == VID_RECORD_CAPTURE_TARGET;
+            VID_TARGET *source = capture ? frame_target : draws->capture;
+            GLint read, destination = 0;
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+            glDisable(GL_SCISSOR_TEST);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, source->framebuffer);
+            if (capture)
+            {
+                glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &destination);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draws->capture->framebuffer);
+                viewport = (VID_RECT){0, 0, width, height};
+            }
+            VID_RECT region = capture ? (VID_RECT){0, 0, width, height} : draws->source_region;
+            const sint32 source_height = (sint32)source->texture->height;
+            glBlitFramebuffer(region.x, source_height - region.y - region.h, region.x + region.w, source_height - region.y, viewport.x, height - viewport.y - viewport.h, viewport.x + viewport.w, height - viewport.y, GL_COLOR_BUFFER_BIT | (draws->first ? GL_STENCIL_BUFFER_BIT : 0), GL_NEAREST);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+            if (capture)
+            {
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destination);
+                draws->capture->ready = vid_render_status();
+                draw_failed |= !draws->capture->ready;
+                if (draws->capture->ready)
+                    vid_texture_rendered(draws->capture->texture);
+            }
+            glEnable(GL_SCISSOR_TEST);
+            draws = draws->next;
+            continue;
+        }
         if (draws->pass != 2 && (!viewport_valid || memcmp(&applied_viewport, &viewport, sizeof(viewport)) != 0))
         {
             glViewport(viewport.x, height - viewport.y - viewport.h, viewport.w, viewport.h);
             glScissor(viewport.x, height - viewport.y - viewport.h, viewport.w, viewport.h);
             applied_viewport = viewport;
             viewport_valid = 1;
+        }
+        if (draws->pass == VID_RECORD_CLEAR_VIEWPORT)
+        {
+            glClearBufferfv(GL_COLOR, 0, draws->clear);
+            if (draws->first)
+            {
+                glStencilMask(1);
+                glClearStencil(0);
+                glClear(GL_STENCIL_BUFFER_BIT);
+                applied_mask = UINT32_MAX;
+            }
+            pass = NULL;
+            draws = draws->next;
+            continue;
         }
         if (draws->sample)
         {
@@ -1106,11 +1170,11 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
             uint32 blend = material->blend;
             GLuint program = material->shader ? material->shader->program : vid_program;
             sint32 textured = material->texture != NULL;
-            if (frame_target && frame_target->surface_texture && applied_surface != (material->surface_write != 0))
+            if (frame_target && frame_target->surface_texture && applied_surface != material->surface_write)
             {
-                GLenum buffers[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+                GLenum buffers[2] = {material->surface_write == VID_SURFACE_ONLY ? GL_NONE : GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(material->surface_write ? 2 : 1, buffers);
-                applied_surface = material->surface_write != 0;
+                applied_surface = material->surface_write;
             }
             if (applied_cull != material->cull)
             {
@@ -1139,6 +1203,36 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
                 ++vid_stats.state_changes;
                 glDepthMask(material->depth_write ? GL_TRUE : GL_FALSE);
                 applied_write = material->depth_write != 0;
+            }
+            if (material->depth_test && applied_compare != material->depth_compare)
+            {
+                GLenum comparison = GL_LEQUAL;
+                if (material->depth_compare == VID_DEPTH_LESS)
+                    comparison = GL_LESS;
+                else if (material->depth_compare == VID_DEPTH_ALWAYS)
+                    comparison = GL_ALWAYS;
+                glDepthFunc(comparison);
+                applied_compare = material->depth_compare;
+                ++vid_stats.state_changes;
+            }
+            if (applied_mask != material->mask)
+            {
+                uint32 test = material->mask & (VID_MASK_TEST_CLEAR | VID_MASK_TEST_SET);
+                uint32 set = material->mask & VID_MASK_WRITE_SET;
+                uint32 write = material->mask & (VID_MASK_WRITE_CLEAR | VID_MASK_WRITE_SET);
+                if (!material->mask)
+                    glDisable(GL_STENCIL_TEST);
+                else
+                {
+                    glEnable(GL_STENCIL_TEST);
+                    glStencilMask(write ? 1 : 0);
+                    uint32 reference = test ? test == VID_MASK_TEST_SET : set != 0;
+                    uint32 desired = set != 0;
+                    glStencilFunc(test ? GL_EQUAL : GL_ALWAYS, reference, 1);
+                    glStencilOp(GL_KEEP, GL_KEEP, test ? (desired != reference ? GL_INVERT : GL_KEEP) : GL_REPLACE);
+                }
+                applied_mask = material->mask;
+                ++vid_stats.state_changes;
             }
             uint32 offset = material->depth_bias_slope != 0 || material->depth_bias_units != 0;
             if (applied_offset != offset)
@@ -1383,9 +1477,11 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
         glActiveTexture(GL_TEXTURE0);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_POLYGON_OFFSET_FILL);
+    if (applied_mask)
+        glDisable(GL_STENCIL_TEST);
     if (frame_target)
     {
-        frame_target->ready = vid_render_status();
+        frame_target->ready = vid_render_status() && !draw_failed;
         if (frame_target->ready && frame_target->texture->format != VID_DEPTH24)
         {
             if (frame_target->texture->cube)
@@ -1393,7 +1489,11 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
             if (frame_target_mip)
                 vid_target_mip_written(frame_target, frame_target_mip);
             else
+            {
                 vid_texture_rendered(frame_target->texture);
+                if (frame_target->surface_texture)
+                    vid_texture_rendered(frame_target->surface_texture);
+            }
         }
         glBindFramebuffer(GL_READ_FRAMEBUFFER, frame_target->framebuffer);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous_draw);
@@ -1419,7 +1519,7 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
             frame_target->framebuffer = frame_target->framebuffers[frame_target->face];
     }
 
-    return frame_target && !frame_target_present ? vid_render_status() : vid_swap();
+    return frame_target && !frame_target_present ? vid_render_status() && !draw_failed : vid_swap();
 }
 
 static void vid_mesh_delete(VID_GEOMETRY *geometry)
@@ -1970,6 +2070,19 @@ VID_TARGET *vid_target_create_scene(void)
 VID_TARGET *vid_target_create_scene_ldr(void)
 {
     return vid_target_attach_surface(vid_target_create());
+}
+
+VID_TARGET *vid_target_create_masked(void)
+{
+    VID_TARGET *target = vid_target_create();
+    if (target)
+        target->stencil = 1;
+    return target;
+}
+
+VID_TARGET *vid_target_create_masked_surface(void)
+{
+    return vid_target_attach_surface(vid_target_create_masked());
 }
 
 VID_TEXTURE *vid_target_surface_texture(VID_TARGET *target)
@@ -2582,17 +2695,28 @@ void vid_uniforms(const float *values, uint32 vectors)
 static sint32 vid_record(VID_GEOMETRY *geometry, VID_INDEX *indices, uint32 first, uint32 count, VID_MATERIAL *material, uint32 pass)
 {
     VID_DRAW *draw;
+    sint32 standalone = pass >= 3;
     if (!frame_active || (pass == 2 && !frame_pass))
         return 0;
-    if (pass != 1 && pass != 3 && pass != 4 && (!geometry || geometry->released || !count || count % 3))
+    if (pass != 1 && !standalone && (!geometry || geometry->released || !count || count % 3))
         return 0;
-    if (pass != 1 && pass != 3 && pass != 4 && (indices ? indices->released || first > indices->count || count > indices->count - first : first > geometry->count || count > geometry->count - first))
+    if (pass != 1 && !standalone && (indices ? indices->released || first > indices->count || count > indices->count - first : first > geometry->count || count > geometry->count - first))
         return 0;
-    if (pass != 2 && pass != 3 && pass != 4 && (!material || material->released || material->data.texture != material->held_texture || material->data.shader != material->held_shader))
+    if (pass != 2 && !standalone && (!material || material->released || material->data.texture != material->held_texture || material->data.shader != material->held_shader))
         return 0;
-    if (pass != 2 && pass != 3 && pass != 4 && frame_target && ((material->data.texture == frame_target->texture || (frame_target->depth_texture && material->data.texture == frame_target->depth_texture) || (frame_target->surface_texture && material->data.texture == frame_target->surface_texture))))
+    if (material && material->data.mask)
+    {
+        uint32 mask = material->data.mask;
+        uint32 writes = VID_MASK_WRITE_CLEAR | VID_MASK_WRITE_SET;
+        uint32 tests = VID_MASK_TEST_CLEAR | VID_MASK_TEST_SET;
+        if (!vid_mask_available() || (mask & ~(tests | writes)) || (mask & writes) == writes || (mask & tests) == tests)
+            return 0;
+    }
+    if (material && material->data.surface_write == VID_SURFACE_ONLY && (!frame_target || !frame_target->surface_texture || frame_target_mip))
         return 0;
-    if (pass != 2 && pass != 3 && pass != 4)
+    if (pass != 2 && !standalone && frame_target && ((material->data.texture == frame_target->texture || (frame_target->depth_texture && material->data.texture == frame_target->depth_texture) || (frame_target->surface_texture && material->data.texture == frame_target->surface_texture))))
+        return 0;
+    if (pass != 2 && !standalone)
         for (uint32 index = 0; index < VID_AUX_TEXTURES; ++index)
             if (material->data.aux[index] != material->held_aux[index] || (frame_target && (material->data.aux[index] == frame_target->texture || (frame_target->depth_texture && material->data.aux[index] == frame_target->depth_texture) || (frame_target->surface_texture && material->data.aux[index] == frame_target->surface_texture))))
                 return 0;
@@ -2606,7 +2730,7 @@ static sint32 vid_record(VID_GEOMETRY *geometry, VID_INDEX *indices, uint32 firs
     memset(draw, 0, sizeof(*draw));
     draw->geometry = geometry;
     draw->material = material;
-    if (!pass || pass == 3 || pass == 4)
+    if (!pass || standalone)
         frame_pass = 0;
     draw->pass = pass;
     draw->indices = indices;
@@ -2666,6 +2790,61 @@ sint32 vid_submit(VID_GEOMETRY *geometry, VID_INDEX *indices, uint32 first, uint
 sint32 vid_clear_depth(void)
 {
     return vid_record(NULL, NULL, 0, 0, NULL, 3);
+}
+
+sint32 vid_clear_viewport(float red, float green, float blue, sint32 stencil)
+{
+    if ((stencil && !vid_mask_available()) || (frame_target && (frame_target->texture->format != VID_RGBA8 || frame_target->surface_texture)) || !vid_record(NULL, NULL, stencil != 0, 0, NULL, VID_RECORD_CLEAR_VIEWPORT))
+        return 0;
+    draw_tail->clear[0] = red;
+    draw_tail->clear[1] = green;
+    draw_tail->clear[2] = blue;
+    draw_tail->clear[3] = 1.0f;
+    return 1;
+}
+
+sint32 vid_blit_target_region(VID_TARGET *source, VID_RECT region, sint32 stencil)
+{
+    if (!source || source->released || !source->ready || source == frame_target || source->texture->format != VID_RGBA8 || source->surface_texture || source->texture->array || source->texture->cube || frame_target_mip || (frame_target && (frame_target->texture->format != VID_RGBA8 || frame_target->surface_texture || frame_target->texture->cube || frame_target->texture->array)) || (stencil && (!source->stencil || !vid_mask_available())) || region.x < 0 || region.y < 0 || region.w <= 0 || region.h <= 0 || (sint64)region.x + region.w > source->texture->width || (sint64)region.y + region.h > source->texture->height || !vid_record(NULL, NULL, stencil != 0, 0, NULL, VID_RECORD_BLIT_TARGET))
+        return 0;
+    draw_tail->capture = source;
+    draw_tail->source_region = region;
+    ++source->refs;
+    return 1;
+}
+
+sint32 vid_blit_target(VID_TARGET *source, sint32 stencil)
+{
+    if (!source)
+        return 0;
+    return vid_blit_target_region(source, (VID_RECT){0, 0, source->texture->width, source->texture->height}, stencil);
+}
+
+sint32 vid_prepare_target(VID_TARGET *target, uint32 width, uint32 height)
+{
+    GLint read, draw;
+    if (!initialized || frame_active || !target || target->released || target->texture->format != VID_RGBA8 || target->texture->cube || target->texture->array || !width || !height || width > 16384 || height > 16384)
+        return 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    sint32 prepared = vid_target_storage(target, width, height);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+    return prepared;
+}
+
+sint32 vid_capture_target(VID_TARGET *destination)
+{
+    if (!vid_mask_available() || !frame_target->fixed_width || frame_target->texture->format != VID_RGBA8 || frame_target->surface_texture || !destination || destination == frame_target || destination->released || !destination->storage_valid || !destination->stencil || destination->surface_texture || destination->texture->format != VID_RGBA8 || destination->texture->array || destination->texture->cube || destination->texture->width != frame_width || destination->texture->height != frame_height || !vid_record(NULL, NULL, 1, 0, NULL, VID_RECORD_CAPTURE_TARGET))
+        return 0;
+    draw_tail->capture = destination;
+    ++destination->refs;
+    return 1;
+}
+
+sint32 vid_mask_available(void)
+{
+    return frame_active && frame_target && frame_target->stencil && !frame_target_mip;
 }
 
 sint32 vid_target_next_part(uint32 part)
@@ -2753,6 +2932,8 @@ void vid_cancel(void)
         draw_head = draw->next;
         if (draw->sample)
             sample_release(draw->sample);
+        else if (draw->capture)
+            target_release(draw->capture);
         else if (draw->geometry)
             geometry_release(draw->geometry);
         if (draw->data.texture)

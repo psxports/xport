@@ -624,7 +624,8 @@ def unique_body_queue(root, config, db, originals, saved, libraries, candidates,
         row = dict(image=identity[0], address=identity[1], name=representative['name'], **bindings[identity])
         row.update(work_unit=unit, occurrence_count=len(members), grouping='Exact original bytes, GP and relative chunk layout; no acceptance transfer',
                    occurrences=[{'image': item['image'], 'address': item['address']} for item in members[:8]],
-                   additional_occurrences=max(0, len(members) - 8), evidence='status/decompilation-units.json', _cursor=cursor)
+                   additional_occurrences=max(0, len(members) - 8),
+                   evidence=config.get('analysis', {}).get('function_work_unit_manifest', 'status/decompilation-units.json'), _cursor=cursor)
         if complete and game:
             row['task'] = 'Review existing complete body against remaining image contexts and bind aliases; do not retranslate automatically'
             row['complete_occurrences'] = [{'image': item['image'], 'address': item['address'], **bindings[(item['image'], item['address'])]} for item in complete[:8]]

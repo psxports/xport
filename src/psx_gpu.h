@@ -58,15 +58,32 @@ extern "C"
     sint32 gpu_execute_linked_dma(uint32 physical_address);
     void gpu_set_raster(sint32 enabled);
     sint32 gpu_get_raster(void);
+    typedef void (*GpuVramBarrier)(const PSX_RECT *read, const PSX_RECT *write);
+    void gpu_set_vram_barrier(GpuVramBarrier barrier);
+
     typedef struct GpuRenderList GpuRenderList;
+
+    enum
+    {
+        GPU_RENDER_TEXTURE_BLOCK = 16
+    };
+
     GpuRenderList *gpu_render_list_create(void);
     void gpu_render_list_free(GpuRenderList *list);
     sint32 gpu_render_list_begin(GpuRenderList *list, const DRAWENV *environment);
+    sint32 gpu_render_list_suspend(GpuRenderList *list);
+    sint32 gpu_render_list_suspend_bounded(GpuRenderList *list, const PSX_RECT *draw, const PSX_RECT *protected_source, sint32 require_clear);
     sint32 gpu_render_list_end(GpuRenderList *list);
+    // retain the first texture contents of an aligned block for later replay
+    sint32 gpu_render_list_preserve_texture(GpuRenderList *list, uint32 x, uint32 y);
     sint32 gpu_render_list_defer_polygon(GpuRenderList *list, const void *marker, uint16 page, const void *source, size_t bytes);
     uint32 gpu_render_list_deferred_count(const GpuRenderList *list);
     const void *gpu_render_list_deferred_source(const GpuRenderList *list, uint32 slot, size_t *bytes);
     sint32 gpu_render_list_resolve_polygon(GpuRenderList *list, uint32 slot, const void *packet, size_t bytes);
+    typedef sint32 (*GpuRenderPreparePackets)(const void *source, size_t bytes, const uint32 **packets, size_t *words);
+    typedef void (*GpuRenderReleaseSource)(const void *source, size_t bytes);
+    // prepare a retained packet group only when software replay becomes necessary
+    sint32 gpu_render_list_defer_packets(GpuRenderList *list, const void *marker, uint16 page, sint32 page_effect, const void *source, size_t bytes, GpuRenderPreparePackets prepare, GpuRenderReleaseSource release);
     sint32 gpu_render_list_defer_draw(GpuRenderList *list, const void *marker, const void *source, size_t bytes);
     sint32 gpu_render_list_resolve_draw(GpuRenderList *list, uint32 slot, const void *packet, size_t bytes);
     sint32 gpu_render_list_replay(const GpuRenderList *list);
@@ -180,6 +197,56 @@ extern "C"
     sint32 gpu_restore_raster(const GpuRasterState *state);
     void gpu_export_raster(GpuRasterState *state);
 
+    typedef struct GpuDrawVertex
+    {
+        sint32 x, y, u, v;
+        uint32 rgb;
+    } GpuDrawVertex;
+
+    enum
+    {
+        GPU_DRAW_RAW = 1,
+        GPU_DRAW_BLEND = 2,
+        GPU_DRAW_TEXTURE = 4,
+        GPU_DRAW_JOINED = 8,
+        GPU_DRAW_OBSERVE_ONLY = 16
+    };
+
+    typedef struct GpuDrawPrimitive
+    {
+        GpuDrawVertex vertex[4];
+        sint32 clip[4];
+        uint32 count, flags, texture_window;
+        uint16 page, clut;
+        uint8 mask;
+    } GpuDrawPrimitive;
+
+    typedef void (*GpuDrawObserver)(void *context, const GpuDrawPrimitive *primitive);
+    void gpu_set_draw_observer(GpuDrawObserver observer, void *context);
+    void gpu_observe_vram_fills(sint32 enabled);
+    typedef void (*GpuDrawCopyObserver)(void *context, const PSX_RECT *source, sint32 x, sint32 y);
+    void gpu_observe_vram_copies(GpuDrawCopyObserver observer);
+    // route selected native polygons to the observer without software drawing or state changes
+    typedef sint32 (*GpuDrawOnlyFilter)(void *context, const void *packet);
+    void gpu_set_draw_only_filter(GpuDrawOnlyFilter filter, void *context);
+    void gpu_set_draw_observer_section(const uint32 *first, const uint32 *end);
+    void gpu_set_draw_observer_packet_range(const void *base, size_t bytes);
+    void gpu_add_draw_observer_packet_range(const void *base, size_t bytes);
+    typedef void (*GpuLinkedTagObserver)(void *context, const uint32 *tag);
+    void gpu_set_linked_tag_observer(GpuLinkedTagObserver observer, void *context);
+    // native linked packet identity and quad half or Gouraud polyline segment
+    const void *gpu_draw_observer_source(uint32 *part);
+    // command word index in the active packet, including the tag at word zero
+    uint32 gpu_draw_observer_command_word(void);
+
+    typedef struct GpuPsyqNativeState
+    {
+        DISPENV display_cache;
+        DRAWENV draw_cache;
+        uint32 video_mode;
+        uint8 graph_type, reverse_flag;
+    } GpuPsyqNativeState;
+
     typedef struct GpuPsyqStateBinding
     {
         uint32 display_cache;
@@ -188,6 +255,8 @@ extern "C"
         uint32 reverse_flag;
         uint32 video_mode;
         uint32 gp1_shadow;
+        GpuPsyqNativeState *native_state;
+        const volatile uint32 *native_graph_type;
     } GpuPsyqStateBinding;
 
     typedef struct GpuPsyqQueueBinding
@@ -224,6 +293,9 @@ extern "C"
     sint32 gpu_register_packet_range(void *begin, uint32 size);
     sint32 gpu_register_packet_range_at(void *begin, uint32 size, uint32 link);
     sint32 gpu_present(void);
+    // visible rgb15 display in vram coordinates, including the display offset
+    sint32 gpu_get_scanout_rect(PSX_RECT *visible);
+    sint32 gpu_read_display(uint32 *pixels, size_t capacity, sint32 *width, sint32 *height);
     // Suppress presentation until all passes of a host frame are complete
     void gpu_frame_begin(void);
     void gpu_frame_end(void);

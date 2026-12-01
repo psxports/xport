@@ -39,7 +39,9 @@ Identify renderer calls that also update RNG, animation, audio, visibility bookk
 
 Use `gpu_set_raster(0)` to suppress software primitive rasterization and OG presentation during HD. Do not rasterize a second software frame solely to keep the toggle available. Continue required GPU state commands, VRAM uploads, palette uploads, DMA transfers, moves and readback operations.
 
-Use `gpu_set_raster(1)` before returning to OG. Build a complete original frame before presenting it. Do not display a stale or half-constructed page after a toggle. Bracket a complete OG frame with `gpu_frame_begin`/`gpu_frame_end` across VSync and all viewports, then call `gpu_present`.
+Switch presentation to OG only when OG is selected. Implement and verify required effects in HD, including effects that span multiple frames. Track incomplete HD support in project evidence during development and resolve it before stage completion. Verify effect and scene coverage during integration only. Framebuffer overwrite checks must never select a renderer. Required GPU transfers and readbacks still execute in their original order.
+
+Use `gpu_set_raster(1)` when OG is selected. Build a complete original frame before presenting it. Do not display a stale or half-constructed page after a toggle. Bracket a complete OG frame with `gpu_frame_begin`/`gpu_frame_end` across VSync and all viewports, then call `gpu_present`.
 
 Framebuffer-dependent effects need separate treatment: preserved StoreImage/MoveImage semantics do not produce a fresh HD framebuffer in software VRAM. Identify screen feedback, occlusion probes, pause captures and transitions explicitly. For a small visibility probe, use an ordered `vid_sample` before HUD and consume its completed result on the next frame. Rebuild a paused/transition scene without advancing simulation. Use a larger render-target solution only when the effect requires actual image feedback; a color fade alone does not justify another full-screen render target.
 

@@ -31,6 +31,7 @@ typedef int32_t sint32;
 typedef uint64_t uint64;
 typedef int64_t sint64;
 typedef intptr_t intptr;
+typedef uintptr_t uintptr;
 
 typedef union
 {
@@ -150,6 +151,8 @@ extern "C"
 
     /* Map a complete guest address into shared PSX memory */
     void *psx_addr(uint32 address, size_t count);
+    // return the remaining managed backing span without reading it
+    void *psx_addr_available(uint32 address, size_t *available);
 
     /* Platform services implemented by the selected backend */
     extern int xport_hd;
@@ -182,6 +185,8 @@ extern "C"
         sint32 (*strip)(void *context, uint32 word_x, uint8 *rgb, uint32 rows);
         sint32 (*tick)(void *context);
         sint32 (*finish)(void *context, uint32 step);
+        uint32 (*read_buttons)(void *context, sint32 controller);
+        sint32 (*compose)(void *context, const uint8 *rgb, uint32 width, uint32 height, uint32 number);
     } XportFmvPresentation;
 
     typedef struct XportFmvPlayback
@@ -191,6 +196,7 @@ extern "C"
         uint32 *interrupted_buttons;
         sint32 skip_after_present;
         sint32 preserve_volume;
+        sint32 preserve_vsync;
     } XportFmvPlayback;
 
     sint32 xport_fmv_play_configured(const char *path, uint32 last_frame, sint32 repeat, const XportFmvPlayback *playback);

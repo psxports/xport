@@ -43,8 +43,9 @@ extern "C"
     sint32 xport_xa_play_file(const char *path, sint32 repeat);
     sint32 xport_xa_play_file_at(const char *path, sint32 repeat, sint32 sector);
     sint32 xport_xa_file_position(CdlLOC *position, uint32 *frames);
-    /* direct raw XA files use the existing decoder, filter, mixer and EOF callback */
+    /* raw XA and RIFF/CDXA data use the existing decoder, filter, mixer and EOF callback */
     sint32 xport_xa_stream_open(const char *path, uint32 first, uint32 sectors, uint32 sector);
+    sint32 xport_xa_stream_open_file(const char *path, uint32 *first, uint32 *sectors);
     void xport_xa_stream_close(void);
     sint32 xport_xa_stream_play(sint32 playing);
     void xport_xa_stream_mode(uint32 rate, sint32 audio, sint32 filter);

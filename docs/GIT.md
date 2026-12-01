@@ -4,7 +4,7 @@ This is standing user authorization for routine Git work in xport repositories. 
 
 ## Routine operations
 
-Run necessary status/diff/log/show/ls-files/rev-parse checks, source staging, local branch creation, non-destructive checkout/switch, fetch and other read-only remote checks autonomously. Preserve user work and unrelated index entries. Stage src, cover.png and README.md as required by CONTEXT; never edit README merely to stage it.
+Run necessary status/diff/log/show/ls-files/rev-parse checks, source staging, local branch creation, non-destructive checkout/switch, fetch and other read-only remote checks autonomously. Preserve user work and unrelated index entries. Stage only the mandatory paths defined in [AGENTS.md](../AGENTS.md); never edit README merely to stage it.
 
 When the current task calls for a commit or remote branch/update, its authorization covers the required local commits of task-owned changes and normal non-force pushes to that repository/branch; do not ask again for every constituent command. This rule does not require unsolicited commits/pushes or authorize unrelated publication, deployment or repository changes. Inspect existing staged work before a commit and exclude unrelated changes without discarding them. Do not change branches if doing so would overwrite work.
 

@@ -108,6 +108,28 @@ enum
     VID_FILTER_TRILINEAR
 };
 
+enum
+{
+    VID_DEPTH_LEQUAL,
+    VID_DEPTH_LESS,
+    VID_DEPTH_ALWAYS
+};
+
+enum
+{
+    VID_MASK_TEST_CLEAR = 1,
+    VID_MASK_WRITE_CLEAR = 2,
+    VID_MASK_WRITE_SET = 4,
+    VID_MASK_TEST_SET = 8
+};
+
+enum
+{
+    VID_SURFACE_NONE,
+    VID_SURFACE_WITH_COLOR,
+    VID_SURFACE_ONLY
+};
+
 typedef struct VID_MATERIAL_DATA
 {
     VID_TEXTURE *texture;
@@ -118,6 +140,8 @@ typedef struct VID_MATERIAL_DATA
     uint32 blend;
     uint32 depth_test;
     uint32 depth_write;
+    uint32 depth_compare;
+    uint32 mask;
     uint32 surface_write;
     uint32 filter;
     uint32 repeat;
@@ -183,6 +207,8 @@ extern "C"
     VID_TARGET *vid_target_create_hdr_depth(void);
     VID_TARGET *vid_target_create_scene(void);
     VID_TARGET *vid_target_create_scene_ldr(void);
+    VID_TARGET *vid_target_create_masked(void);
+    VID_TARGET *vid_target_create_masked_surface(void);
     VID_TARGET *vid_target_create_depth(void);
     VID_TARGET *vid_target_create_depth_array(uint32 size, uint32 layers);
     VID_TARGET *vid_target_create_cube(uint32 size);
@@ -202,6 +228,11 @@ extern "C"
     sint32 vid_target_select_offset(VID_TARGET *target, float y);
     sint32 vid_target_select_offscreen(VID_TARGET *target);
     sint32 vid_target_select_offscreen_size(VID_TARGET *target, uint32 width, uint32 height);
+    // copy a completed target to the current viewport in draw order
+    sint32 vid_blit_target(VID_TARGET *source, sint32 stencil);
+    sint32 vid_blit_target_region(VID_TARGET *source, VID_RECT region, sint32 stencil);
+    sint32 vid_prepare_target(VID_TARGET *target, uint32 width, uint32 height);
+    sint32 vid_capture_target(VID_TARGET *destination);
     sint32 vid_target_select_mip(VID_TARGET *target, uint32 level);
     sint32 vid_target_select_cube_face(VID_TARGET *target, uint32 face);
     sint32 vid_target_select_depth_layer(VID_TARGET *target, uint32 layer);
@@ -215,6 +246,8 @@ extern "C"
     void vid_pass(VID_MATERIAL *material);
     sint32 vid_submit(VID_GEOMETRY *geometry, VID_INDEX *indices, uint32 first, uint32 count);
     sint32 vid_clear_depth(void);
+    sint32 vid_clear_viewport(float red, float green, float blue, sint32 stencil);
+    sint32 vid_mask_available(void);
     // Queue one color probe at normalized coordinates within the current viewport
     sint32 vid_sample(VID_SAMPLE *sample, float x, float y);
     // Fade subsequent custom-shader draws through a fog color into transparency

@@ -11,9 +11,9 @@
 #include "xport_trace.h"
 
 #if defined(XPORT_SPU_VM_ACTIVE_MASK_PSYQ43) && XPORT_SPU_VM_ACTIVE_MASK_PSYQ43
-#if !defined(XPORT_NATIVE_VM) || !XPORT_NATIVE_VM
-#error XPORT_SPU_VM_ACTIVE_MASK_PSYQ43 requires XPORT_NATIVE_VM
-#endif
+    #if !defined(XPORT_NATIVE_VM) || !XPORT_NATIVE_VM
+        #error XPORT_SPU_VM_ACTIVE_MASK_PSYQ43 requires XPORT_NATIVE_VM
+    #endif
 #endif
 
 const uint8 spu_silent_sample[16] = {7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7};
@@ -2294,6 +2294,7 @@ failed:
     xport_audio_unlock();
     return -1;
 }
+
 sint16 spu_vab_open_head_sticky(const uint8 *header, uint32 header_bytes, sint16 requested_bank, uint32 body_address)
 {
     return spu_vab_open_head_bounded(header, header_bytes, requested_bank, body_address, 0);
@@ -2303,7 +2304,6 @@ sint16 spu_vab_open_head_allocated(const uint8 *header, uint32 header_bytes, sin
 {
     return spu_vab_open_head_bounded(header, header_bytes, requested_bank, 0, 1);
 }
-
 
 static sint16 spu_vab_trans_body_span(const uint8 *body, uint32 body_bytes, uint32 source_capacity, sint16 bank, sint32 preserve_dma_tail)
 {
@@ -4547,7 +4547,7 @@ void SsFlush(void)
     low = spu_vm_state()->events.key_on[0];
     SpuSetKey(1, low | (high << 16));
     // Mode 8 replaces the complete original voice masks
-#if defined(XPORT_SPU_VM_ACTIVE_MASK_PSYQ43) && XPORT_SPU_VM_ACTIVE_MASK_PSYQ43
+    #if defined(XPORT_SPU_VM_ACTIVE_MASK_PSYQ43) && XPORT_SPU_VM_ACTIVE_MASK_PSYQ43
     if (spu_vm_state()->events.voice_count > 24)
         abort();
     mask = (1u << spu_vm_state()->events.voice_count) - 1;
@@ -4559,14 +4559,14 @@ void SsFlush(void)
     low = spu_vm_state()->events.noise[0];
     SpuSetNoiseVoice(8, ((low | (high << 16)) & mask) | (SpuSetNoiseVoice(-1, 0) & ~mask));
     xport_audio_unlock();
-#else
+    #else
     high = (uint8)spu_vm_state()->events.reverb[1];
     low = spu_vm_state()->events.reverb[0];
     SpuSetReverbVoice(8, low | (high << 16));
     high = (uint8)spu_vm_state()->events.noise[1];
     low = spu_vm_state()->events.noise[0];
     SpuSetNoiseVoice(8, low | (high << 16));
-#endif
+    #endif
     spu_vm_state()->events.key_off[0] = (uint16)(0);
     spu_vm_state()->events.key_off[1] = (uint16)(0);
     spu_vm_state()->events.key_on[0] = (uint16)(0);
@@ -4847,8 +4847,7 @@ uint32 SsUtGetVagAddrFromTone(sint16 bank, sint16 program, sint16 tone)
     uint32 offset;
     uint16 address;
     xport_audio_lock();
-    if (spu_vab_get_vag_atr_native(bank, program, tone, &attributes) < 0 ||
-        !spu_vab_native_view(bank, &view))
+    if (spu_vab_get_vag_atr_native(bank, program, tone, &attributes) < 0 || !spu_vab_native_view(bank, &view))
     {
         xport_audio_unlock();
         return (uint32)-1;
@@ -6673,7 +6672,7 @@ static sint32 cd_sdk_timeout_poll(void)
 static void cd_sdk_poll(void)
 {
     psx_sync_callbacks();
-    if (r_u16(cd_guest.poll_enabled))
+    if (cd_guest.native_poll_active ? *cd_guest.native_poll_active : r_u16(cd_guest.poll_enabled))
         cd_sdk_service();
 }
 
@@ -7727,16 +7726,13 @@ sint32 cd_mount_cue(const char *cue_path)
 }
 
 // Mount extracted CDXA or STR sectors through the same native transport
-sint32 cd_mount_stream_file(const char *path)
+static sint32 cd_stream_file_layout(FILE *file, sint32 raw_xa, uint32 *data_offset, uint32 *data_size, uint32 *data_stride)
 {
-    FILE *file;
     uint8 header[12], chunk[8];
     uint32 offset = 0u, size = 0u, sector_bytes = 2352u;
     sint64 bytes;
     sint32 valid = 0;
 
-    if (!path || !(file = xport_fopen(path, "rb")))
-        return 0;
     if (fseek(file, 0, SEEK_END) != 0)
         goto fail;
     bytes = ftell(file);
@@ -7772,8 +7768,8 @@ sint32 cd_mount_stream_file(const char *path)
     else
     {
         size = (uint32)bytes;
-        valid = header[0] == 0u && header[11] == 0u;
-        if (header[0] == 0x60u && header[1] == 1u)
+        valid = raw_xa || (header[0] == 0u && header[11] == 0u);
+        if (!raw_xa && header[0] == 0x60u && header[1] == 1u)
         {
             sector_bytes = 2048u;
             valid = 1;
@@ -7781,6 +7777,25 @@ sint32 cd_mount_stream_file(const char *path)
     }
     if (!valid || !size || size % sector_bytes != 0u)
         goto fail;
+    *data_offset = offset;
+    *data_size = size;
+    *data_stride = sector_bytes;
+    return 1;
+fail:
+    return 0;
+}
+
+sint32 cd_mount_stream_file(const char *path)
+{
+    FILE *file;
+    uint32 offset, size, sector_bytes;
+    if (!path || !(file = xport_fopen(path, "rb")))
+        return 0;
+    if (!cd_stream_file_layout(file, 0, &offset, &size, &sector_bytes))
+    {
+        fclose(file);
+        return 0;
+    }
     xport_audio_lock();
     cd_unmount_image_locked();
     cd_image = file;
@@ -7789,9 +7804,6 @@ sint32 cd_mount_stream_file(const char *path)
     cd_image_byte_offset = offset;
     xport_audio_unlock();
     return 1;
-fail:
-    fclose(file);
-    return 0;
 }
 
 sint32 xport_cd_mount_source(const XPORT_CD_SOURCE *source)
@@ -7991,7 +8003,9 @@ static sint32 cd_set_location(const uint8 *position)
     if (m < 0 || s < 0 || s >= 60 || f < 0 || f >= 75)
         return 0;
     sector = m * 4500 + s * 75 + f - 150;
-    if (sector < 0 || !cd_media_present() || (uint64)(uint32)sector + cd_sector_offset >= cd_image_sectors)
+    if (sector < 0 || (!cd_media_present() && cd_toc_track_count == 0))
+        return 0;
+    if ((uint64)(uint32)sector + cd_sector_offset >= cd_image_sectors && (cd_toc_track_count == 0 || sector >= CdPosToInt(cd_toc)))
         return 0;
     cd_sector_cursor = (uint32)sector;
     cd_data_offset = cd_data_length = 0u;
@@ -8189,16 +8203,15 @@ static sint32 cd_xa_sector_locked(void)
     return cd_xa_accept_sector_locked(cd_sector_buffer);
 }
 
-
 /* direct extracted-file input; packet decoding and mixing keep their current owner */
-sint32 xport_xa_stream_open(const char *path, uint32 first, uint32 sectors, uint32 sector)
+static sint32 cd_xa_open_file(const char *path, uint32 first, uint32 sectors, uint32 sector, sint32 from_header, uint32 *source_first, uint32 *source_sectors)
 {
     FILE *file;
-    long bytes;
+    uint32 offset, bytes, stride;
     uint64 epoch;
-    uint32 count;
+    uint32 count, relative;
     uint8 raw[2352];
-    if (!path || !sectors || sectors > UINT32_MAX / 2352u || sector < first)
+    if (!path || (!from_header && (!sectors || sectors > UINT32_MAX / 2352u || sector < first)))
         return -1;
     xport_audio_lock();
     epoch = xa_file_epoch;
@@ -8206,19 +8219,36 @@ sint32 xport_xa_stream_open(const char *path, uint32 first, uint32 sectors, uint
     file = xport_fopen(path, "rb");
     if (!file)
         return -1;
-    if (fseek(file, 0, SEEK_END) != 0 || (bytes = ftell(file)) <= 0 || (uint64)bytes != (uint64)sectors * 2352u)
+    if (!cd_stream_file_layout(file, 1, &offset, &bytes, &stride) || stride != 2352u || (!from_header && bytes != sectors * 2352u))
         goto failed;
-    count = (uint32)(bytes / 2352);
-    if (count > UINT32_MAX - first || sector - first >= count ||
-        fseek(file, (long)((sector - first) * 2352u), SEEK_SET) != 0)
+    count = bytes / 2352u;
+    relative = from_header ? 0 : sector - first;
+    if ((!from_header && count > UINT32_MAX - first) || relative >= count || fseek(file, (long)(offset + relative * 2352u), SEEK_SET) != 0)
         goto failed;
-    if (xport_fread(raw, 1, sizeof(raw), file) != sizeof(raw) ||
-        raw[0] != 0 || raw[11] != 0 || raw[15] != 2 || memcmp(raw + 16, raw + 20, 4) != 0 ||
-        fseek(file, (long)((sector - first) * 2352u), SEEK_SET) != 0)
+    if (xport_fread(raw, 1, sizeof(raw), file) != sizeof(raw) || raw[0] != 0 || raw[11] != 0 || raw[15] != 2 || memcmp(raw + 16, raw + 20, 4) != 0 || fseek(file, (long)(offset + relative * 2352u), SEEK_SET) != 0)
         goto failed;
     for (uint32 index = 1; index < 11; ++index)
         if (raw[index] != 255)
             goto failed;
+    if (from_header)
+    {
+        uint32 minute, second, frame;
+        for (uint32 index = 12; index < 15; ++index)
+            if ((raw[index] >> 4) > 9 || (raw[index] & 15) > 9)
+                goto failed;
+        minute = (raw[12] >> 4) * 10 + (raw[12] & 15);
+        second = (raw[13] >> 4) * 10 + (raw[13] & 15);
+        frame = (raw[14] >> 4) * 10 + (raw[14] & 15);
+        if (second >= 60 || frame >= 75)
+            goto failed;
+        first = (minute * 60 + second) * 75 + frame;
+        if (first < 150)
+            goto failed;
+        first -= 150;
+        if (count > UINT32_MAX - first)
+            goto failed;
+        sector = first;
+    }
     xport_audio_lock();
     if (epoch != xa_file_epoch || cd_pcm_source || cd_command_service)
     {
@@ -8237,10 +8267,24 @@ sint32 xport_xa_stream_open(const char *path, uint32 first, uint32 sectors, uint
     cd_xa.header_valid = 1;
     libsnd.cd.paused = 1;
     xport_audio_unlock();
+    if (source_first)
+        *source_first = first;
+    if (source_sectors)
+        *source_sectors = count;
     return 0;
 failed:
     fclose(file);
     return -1;
+}
+
+sint32 xport_xa_stream_open(const char *path, uint32 first, uint32 sectors, uint32 sector)
+{
+    return cd_xa_open_file(path, first, sectors, sector, 0, NULL, NULL);
+}
+
+sint32 xport_xa_stream_open_file(const char *path, uint32 *first, uint32 *sectors)
+{
+    return cd_xa_open_file(path, 0, 0, 0, 1, first, sectors);
 }
 
 void xport_xa_stream_close(void)
@@ -8269,8 +8313,7 @@ sint32 xport_xa_stream_play(sint32 playing)
 void xport_xa_stream_mode(uint32 rate, sint32 audio, sint32 filter)
 {
     xport_audio_lock();
-    libsnd.cd_mode = (libsnd.cd_mode & ~0xC8u) | (rate == 150 ? 0x80u : 0u) |
-                     (audio ? 0x40u : 0u) | (filter ? 8u : 0u);
+    libsnd.cd_mode = (libsnd.cd_mode & ~0xC8u) | (rate == 150 ? 0x80u : 0u) | (audio ? 0x40u : 0u) | (filter ? 8u : 0u);
     xport_audio_unlock();
 }
 
@@ -8351,8 +8394,13 @@ static uint32 cd_xa_render_locked(sint16 *output, uint32 count)
                             cd_xa.credit += (libsnd.cd_mode & 0x80u) ? 150u : 75u;
             while (cd_xa.credit >= 44100u)
             {
-                if (cd_xa_sector_locked() <= 0)
+                sint32 packet = cd_xa_sector_locked();
+                if (packet <= 0)
+                {
+                    if (packet < 0 && libsnd.cd.xa_file)
+                        cd_queue_callback(CD_CALLBACK_READY, CdlDiskError, NULL);
                     break;
+                }
                 cd_xa.credit -= 44100u;
             }
         }
@@ -10991,9 +11039,7 @@ sint32 spu_sequence_vm_key_off_voice(sint16 voice, sint16 bank, sint16 program, 
         return -1;
     }
     record = spu_vm_voice((uint16)voice);
-    if ((sint16)record->bank == bank && (sint16)record->program == program &&
-        (sint16)record->tone == tone && (sint16)record->note == note &&
-        (sint16)record->sample == 255)
+    if ((sint16)record->bank == bank && (sint16)record->program == program && (sint16)record->tone == tone && (sint16)record->note == note && (sint16)record->sample == 255)
         spu_sequence_vm_clear_voice((uint8)voice);
     else
     {
@@ -11437,7 +11483,7 @@ void SsUtAllKeyOff(sint16 mode)
 uint32 spu_sequence_vm_key_off(sint16 sequence, sint16 bank, sint16 program, uint16 note)
 {
 #if defined(XPORT_SPU_VM_KEY_OFF_PSYQ43) && XPORT_SPU_VM_KEY_OFF_PSYQ43 && (!defined(XPORT_NATIVE_VM) || !XPORT_NATIVE_VM)
-#error XPORT_SPU_VM_KEY_OFF_PSYQ43 requires XPORT_NATIVE_VM
+    #error XPORT_SPU_VM_KEY_OFF_PSYQ43 requires XPORT_NATIVE_VM
 #endif
     SpuVoiceState *record;
     uint32 voice = 0, result = 0;

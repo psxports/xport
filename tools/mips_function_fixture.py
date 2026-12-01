@@ -1,4 +1,17 @@
-"""Execute bounded raw MIPS-I owners with explicit external call fixtures."""
+"""Execute bounded raw MIPS-I owners with explicit external call fixtures.
+
+The optional cop2_control_write(index, value) boundary accepts only valid CTC2
+encodings and receives raw GPR words with normal load/branch delay handling
+Without it, CTC2 rejects; no GTE arithmetic, normalization or timing is modeled
+Optional cop2_data_write(index, value) and cop2_data_read(index) callbacks accept
+valid MTC2/MFC2 encodings only; MFC2 observes the normal one-instruction load delay
+An explicit cop2_execute(command) callback accepts COP2 command encodings
+SWC2 requires cop2_data_read and validates the aligned RAM destination first
+LWC2 requires cop2_data_write and reads an aligned word before the device hook
+Optional scratchpad is a separate exact 1024-byte image at 1F800000/9F800000
+It never aliases main RAM; omitted scratchpad keeps those addresses rejected
+Callbacks own device semantics; omitted directions and command hooks still reject
+"""
 
 import struct
 
@@ -9,10 +22,15 @@ class MipsFunctionFixture:
         value &= 0xffffffff
         return value - 0x100000000 if value & 0x80000000 else value
 
-    def __init__(self, code, base, memory, registers, calls=None, allow_ram_aliases=False):
+    def __init__(self, code, base, memory, registers, calls=None, allow_ram_aliases=False,
+                 cop2_control_write=None, cop2_data_write=None, cop2_data_read=None, cop2_execute=None,
+                 scratchpad=None):
         self.code = code
         self.base = base
         self.memory = bytearray(memory)
+        if scratchpad is not None and len(scratchpad) != 1024:
+            raise ValueError('Fixture scratchpad must contain exactly 1024 bytes')
+        self.scratchpad = None if scratchpad is None else bytearray(scratchpad)
         self.registers = list(registers)
         self.calls = calls or {}
         self.events = []
@@ -20,19 +38,35 @@ class MipsFunctionFixture:
         self.byte_masks = []
         self.executed = set()
         self.allow_ram_aliases = allow_ram_aliases
+        self.cop2_control_write = cop2_control_write
+        self.cop2_data_write = cop2_data_write
+        self.cop2_data_read = cop2_data_read
+        self.cop2_execute = cop2_execute
         self.hi = self.lo = 0
 
-    def access(self, address, value=None, width=4, byte_mask=None):
+    def memory_region(self, address, width):
+        if width not in (1, 2, 4) or address & (width - 1):
+            raise ValueError(f'Fixture access outside aligned cached RAM: {address:08x}')
+        if self.scratchpad is not None:
+            for base in (0x1f800000, 0x9f800000):
+                if base <= address <= base + 1024 - width:
+                    return self.scratchpad, address - base
         bases = (0, 0x80000000, 0xa0000000) if self.allow_ram_aliases else (0x80000000,)
         base = next((base for base in bases if base <= address <= base + 2097152 - width), None)
-        if width not in (1, 2, 4) or address & (width - 1) or base is None:
+        if base is None:
             raise ValueError(f'Fixture access outside aligned cached RAM: {address:08x}')
+        return self.memory, address - base
+
+    def address_offset(self, address, width):
+        return self.memory_region(address, width)[1]
+
+    def access(self, address, value=None, width=4, byte_mask=None):
+        memory, offset = self.memory_region(address, width)
         mask = (1 << width) - 1 if byte_mask is None else byte_mask
         if not isinstance(mask, int) or mask <= 0 or mask >= (1 << width):
             raise ValueError("Fixture byte mask is invalid")
-        offset = address - base
         if value is None:
-            value = int.from_bytes(self.memory[offset:offset + width], 'little')
+            value = int.from_bytes(memory[offset:offset + width], 'little')
             value &= sum(0xff << (8 * lane) for lane in range(width) if mask & (1 << lane))
             self.events.append((address, value, 0))
         else:
@@ -40,7 +74,7 @@ class MipsFunctionFixture:
             raw = value.to_bytes(width, 'little')
             for lane in range(width):
                 if mask & (1 << lane):
-                    self.memory[offset + lane] = raw[lane]
+                    memory[offset + lane] = raw[lane]
             self.events.append((address, value, 1))
         self.access_widths.append(width)
         self.byte_masks.append(mask)
@@ -156,6 +190,21 @@ class MipsFunctionFixture:
                          11: lambda: int(r[rs] < (displacement & 0xffffffff)),
                          12: lambda: r[rs] & imm, 13: lambda: r[rs] | imm,
                          14: lambda: r[rs] ^ imm}[op]()
+            elif op == 18 and rs == 6 and (word & 0x7ff) == 0 and self.cop2_control_write is not None:
+                self.cop2_control_write(rd, r[rt] & 0xffffffff)
+            elif op == 18 and rs == 4 and (word & 0x7ff) == 0 and self.cop2_data_write is not None:
+                self.cop2_data_write(rd, r[rt] & 0xffffffff)
+            elif op == 18 and rs == 0 and (word & 0x7ff) == 0 and self.cop2_data_read is not None:
+                pending_load = (rt, self.cop2_data_read(rd) & 0xffffffff)
+            elif op == 18 and rs >= 16 and self.cop2_execute is not None:
+                self.cop2_execute(word & 0x1ffffff)
+            elif op == 50 and self.cop2_data_write is not None:
+                address = (r[rs] + displacement) & 0xffffffff
+                self.cop2_data_write(rt, self.access(address) & 0xffffffff)
+            elif op == 58 and self.cop2_data_read is not None:
+                address = (r[rs] + displacement) & 0xffffffff
+                self.address_offset(address, 4)
+                self.access(address, self.cop2_data_read(rt) & 0xffffffff)
             elif op in (34, 38, 42, 46):
                 address = (r[rs] + displacement) & 0xffffffff
                 lane = address & 3

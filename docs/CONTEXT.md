@@ -16,16 +16,11 @@ Hashes prove neither semantics nor approval. Review changed references; retain h
 
 After full MIPS review run `X project_context decompile --image IMAGE --address 0xADDRESS --source src/batch_1.cpp --symbol SYMBOL --complete --evidence AUDIT_PATH`. Preserve image-qualified original identity/current source/symbol/body hash. Inline .h/.hpp bodies bind by qualified scope; header constructor initializers are unsupported. No credit for prototypes, partial bodies or fail-fast stubs. Bind audited bodies/evidence without retranslating for accounting.
 
+For shared original bodies, read the [manifest and semantic binding contract](CONTEXT_BINDINGS.md#shared-original-bodies).
+
 `X query 0xADDRESS --image IMAGE --view callers|callees|data_refs|indirect|reuse_peers --limit 8 [--fields COLUMN,...] [--cursor NEXT]` pages relations; --view sdk reads classification. --audit-context binds original/source evidence. Bounded windows/summaries never replace full MIPS: read the returned path/range when evidence exceeds the response budget.
 
-Queue exclusions use project-local `analysis.decompilation_exclusions`. Schema1: duplicate `groups`. Schema2 adds `removals`: image, integer address, original sha256, reason `user_removal`, explicit human authorization text and nonempty `{path, sha256}` evidence. Record actual authorization before removal. Queue reads reject stale originals/evidence and duplicate identities; preserve original inventory/bindings. Report removals separately from SDK exclusions and translations.
-
-Schema3 `native_replacements`: image/address/sha256, `reason: native_file_replacement`, `reviewed: true`, scope, source/symbol/source_body_sha256, nonempty SHA-bound evidence. Authority: kind `runtime_file_access`, path `@xport/docs/DECOMP_REFERENCE.md`, current sha256/exact quote. Optional dependencies bind source/symbol/body hash. Validate originals/authority/evidence/bodies; no SDK/MIPS credit or waiver of final checks
-
-
-Save replacements use `native_save_replacement`, kind `runtime_game_save` and the exact quote starting `Replace card-sector I/O, card managers`. Apply schema-3 checks; retain payload/gameplay
-
-Movie replacements use `native_movie_replacement`, kind `runtime_game_movie` and the exact quote starting `Fullscreen movies call xport_fmv_play;`. Apply schema-3 checks; retain scene logic and final verification
+Queue exclusions and native replacements require the [SHA-bound manifest and authority contract](CONTEXT_BINDINGS.md#queue-exclusions-and-native-replacements). Preserve original inventory/bindings; report replacements/removals separately from SDK exclusions and translations.
 
 
 Queue/SDK/decompile checks read `paths.sdk_classification` directly: validate image/address/original SHA and reject stale/duplicate/missing input. An explicit file replaces derived SQL even for an empty accepted list; without it use SQL. No analysis refresh or SDK acceptance is implied
@@ -36,7 +31,7 @@ At integration, code_refresh/source_index update derived C/C++ tables and reject
 
 After reviewed decomp boundary corrections, `X build_database --original-only` refreshes accepted original inventory/relations/similarity without native formatting/indexing. Native derived tables stay absent until integration; complete bindings remain in project.sqlite. Preserve frozen scope and explicitly record reviewed additions/superseded occurrences.
 
-`X gp_audit --complete-bindings` reads current complete bindings without native derived tables. Reject stale original/source hashes. Review lexical unresolved indexed addresses semantically; missing literals prove neither mismatch nor correctness.
+`X gp_audit --complete-bindings` reads current complete bindings without native derived tables. Follow the [selection, constant expression and unresolved-address contract](CONTEXT_BINDINGS.md#gp-address-expressions). Address matches do not prove effects or equivalence.
 
 Before editing the formatter snapshots current registered bodies. Rebind only with unchanged full-file tokens/directives, sensitive macro spelling, .h/.hpp headers and original identities. Changed/stale bodies, unsupported syntax, line-sensitive expressions or changed header contracts remain needs_review. formatting_rebindings holds the latest scoped transfer; formatting_transfers stores deduplicated hash provenance, no source copies. Original audits/runtime evidence stay immutable and unpromoted. A transfer proves only the checked editorial change preserves the source contract.
 
@@ -44,4 +39,4 @@ Review source/configuration/header changes outside this narrow transfer. Never u
 
 ## Git source index
 
-Before a consuming-project stage completes run `X stage_sources`: stage all src additions/edits/deletions (including ignored sources requested by the user), plus existing/tracked root cover.png and README.md. Preserve unrelated staged paths; no commit/push or README edits/regeneration. Successful code_refresh includes staging. Report non-repositories/nested Git roots as blockers; never initialize/reconfigure an unrelated repository.
+Before a consuming-project stage completes run `X stage_sources`: stage the mandatory paths defined exclusively in [AGENTS.md](../AGENTS.md). Preserve unrelated staged paths; no commit/push or README edits/regeneration. Successful code_refresh includes staging. Report non-repositories/nested Git roots as blockers; never initialize/reconfigure an unrelated repository.

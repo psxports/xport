@@ -1,6 +1,6 @@
 """Build image-aware SQLite, callgraph and progress from verified IDA exports."""
 from pathlib import Path
-import sqlite3,json,hashlib,datetime,html
+import sqlite3,json,hashlib,datetime,html,subprocess,sys
 from xport_project import load_project, project_root, project_path
 from ida_ctree_schema import validate as validate_ctree
 R=project_root()
@@ -12,8 +12,10 @@ def main(no_format=False, original_only=False):
  _,project_config=load_project(R)
  if project_config.get('analysis',{}).get('function_queue') not in (None,'image_qualified','unique_exact_bodies','operand_templates'):
   raise ValueError('Unsupported analysis.function_queue mode')
- from ida_index import select_exports, index_profile
+ from ida_index import select_exports, index_profile, pseudocode_paths, zero_filled_reservations, validate_zero_filled_reservation
  index_exports=select_exports(R,project_config)
+ reservations=zero_filled_reservations(R,project_config)
+ reservations_seen=set()
  index_inputs=[dict(image=read(out/'export-report.json')['image'],path=out.relative_to(R).as_posix(),
                     functions_sha256=hashlib.sha256((out/'functions.json').read_bytes()).hexdigest())
                for out in index_exports]
@@ -27,8 +29,11 @@ def main(no_format=False, original_only=False):
  ledger_path=R/'status/translation-ledger.json'
  from project_context import ledger_document, ledger_bytes
  ledger=ledger_document(R)['entries']
- translations={(x['image'],x['address']):x for x in ledger}
- assert len(translations)==len(ledger),'Duplicate translation identity'
+ all_translations={(x['image'],x['address']):x for x in ledger}
+ assert len(all_translations)==len(ledger),'Duplicate translation identity'
+ selected_images={item['image'] for item in index_inputs}
+ translations={key:value for key,value in all_translations.items() if key[0] in selected_images}
+ inactive_translations=[dict(image=key[0],address=key[1],sha256=value['sha256'],source=value.get('source'),status=value['status']) for key,value in all_translations.items() if key[0] not in selected_images]
  translated_seen=set()
  path=project_path('analysis_database', 'status/analysis.sqlite');path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix('.sqlite.tmp')
  if tmp.exists():tmp.unlink()
@@ -63,7 +68,12 @@ def main(no_format=False, original_only=False):
   image=read(out/'export-report.json')['image'];cfg=read(index_profile(R,project_config,image));configs[image]=cfg;src=cfg['loads'][-1];source_path=Path(src['path']);source_path=source_path if source_path.is_absolute() else R/source_path;raw=source_path.read_bytes();offset=src.get('offset',0);base=src['base']
   db.execute('INSERT INTO images VALUES(?,?,?,?,?,?,?,?)',(image,str(source_path.resolve()),hashlib.sha256(raw).hexdigest(),base,offset,len(raw),cfg['gp'],cfg['entry']))
   funcs=read(out/'functions.json');exported[image]=funcs
+  pseudo_paths=pseudocode_paths(R,project_config,image,out,funcs)
   for f in funcs:
+   reservation=(image,f['address']) in reservations
+   if reservation:
+    validate_zero_filled_reservation(f,reservations[(image,f['address'])]);reservations_seen.add((image,f['address']))
+    f=dict(f,boundary_status='rejected_zero_filled_overlay_reservation')
    if (image,f['address']) in sdk:
     match=sdk[(image,f['address'])];assert f['sha256']==match['sha256'];f=dict(f,status='SKIP')
     db.execute('INSERT INTO library_classification VALUES(?,?,?,?,?)',(image,f['address'],match['alias'],match['reason'],json.dumps(match)))
@@ -78,8 +88,8 @@ def main(no_format=False, original_only=False):
     if t['status']=='DONE':
      assert t.get('static_evidence') and t.get('runtime_evidence'),'DONE needs static and runtime evidence'
     f=dict(f,status=t['status']);translated_seen.add(key)
-   by_address.setdefault(f['address'],[]).append(key)
-   listing=(out/'functions'/('%08X.lst'%f['address'])).relative_to(R).as_posix();pseudo=(out/f['pseudocode']).relative_to(R).as_posix() if f['pseudocode'] else None
+   if not reservation:by_address.setdefault(f['address'],[]).append(key)
+   listing=(out/'functions'/('%08X.lst'%f['address'])).relative_to(R).as_posix();pseudo=pseudo_paths[f['address']].relative_to(R).as_posix() if pseudo_paths[f['address']] else None
    db.execute('INSERT INTO functions VALUES(?,?,?,?,?,?,?,?,?,?)',(image,f['address'],f['end'],f['name'],f['status'],f['size'],f['sha256'],f['boundary_status'],listing,pseudo))
    db.executemany('INSERT INTO chunks VALUES(?,?,?,?)',[(image,f['address'],a,b) for a,b in f['chunks']])
    db.executemany('INSERT INTO instructions VALUES(?,?,?,?,?,?,?)',[(image,f['address'],i['address'],i['word'],i['bytes'],i['text'],i['delay_slot']) for i in f['raw_instructions']])
@@ -87,7 +97,7 @@ def main(no_format=False, original_only=False):
   symbols={s['address']:s for s in read(out/'symbols.json')}
   refs=read(out/'data-xrefs.json')
   for x in refs:symbols.setdefault(x['target'],dict(address=x['target'],name='DAT_%08X'%x['target'],kind='data',size=None))
-  for f in funcs:symbols[f['address']]=dict(address=f['address'],name=f['name'],kind='code',size=f['size'])
+  for f in funcs:symbols[f['address']]=dict(address=f['address'],name=f['name'],kind='reservation' if (image,f['address']) in reservations else 'code',size=f['size'])
   db.executemany('INSERT INTO symbols VALUES(?,?,?,?,?,?)',[(image,s['address'],s['name'],s['kind'],s.get('size'),'IDA inferred; not debugging symbols') for s in symbols.values()])
   db.executemany('INSERT INTO data_refs VALUES(?,?,?,?,?)',[(image,x['source'],x['site'],x['target'],x['type']) for x in refs])
   for f in read(out/'decompilation-failures.json'):
@@ -124,7 +134,7 @@ def main(no_format=False, original_only=False):
    db.executemany('INSERT INTO ctree_nodes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[(image,function,row['id'],row['kind'],row['op'],row['op_name'],row['ea'],row['parent'],json.dumps(row['children']),json.dumps(row.get('type'),sort_keys=True),json.dumps(row.get('variable'),sort_keys=True),row.get('number')) for row in document['nodes']])
    ctree_count+=1
  from analysis_images import resident_parents, resident_targets
- parents=resident_parents(project_config,configs)
+ parents=resident_parents(project_config,configs,root=R)
  for image,funcs in exported.items():
   for f in funcs:
    seen=set()
@@ -140,7 +150,7 @@ def main(no_format=False, original_only=False):
     seen.add((a,target));candidates=by_address.get(target,[])
     local=[c for c in candidates if c[0]==image]
     if not local:
-     local=[(image,z['address']) for z in exported[image] if any(lo<=target<hi for lo,hi in z['chunks'])]
+     local=[(image,z['address']) for z in exported[image] if (image,z['address']) not in reservations and any(lo<=target<hi for lo,hi in z['chunks'])]
     if local:chosen=local;resolution='same_image'
     else:
      chosen=resident_targets(image,target,parents,exported,by_address)
@@ -150,6 +160,8 @@ def main(no_format=False, original_only=False):
     graph.append(dict(source='%s:%08X'%(image,f['address']),site=a,target=target,kind=kind,resolution=resolution,candidates=['%s:%08X'%c for c in chosen]))
  from resolved_indirect_calls import populate as add_reviewed_indirect_calls
  indirect_summary=add_reviewed_indirect_calls(db,R,project_config,exported,graph)
+ # release expanded instruction dictionaries before independent evidence validation
+ exported.clear();funcs=[]
  assert translated_seen==set(translations),'Translation refers to missing function'
  semantic_path=project_path('semantic_map','status/semantic-map.json')
  semantic={'functions':[],'structures':[]}
@@ -189,6 +201,9 @@ def main(no_format=False, original_only=False):
   source_summary=index_sources(db,R,ledger)
  for k,v in {'schema_version':'5','source':'IDA 7.7 + Hex-Rays; instruction bytes independently verified against files','identity':'image + virtual address; names are not debug symbols','status_policy':'Historical strict-proof metadata; ordinary queue uses project.sqlite complete source bindings','source_index_parser':source_summary['parser_version'],'source_index_ledger_sha256':hashlib.sha256(ledger_bytes(R)).hexdigest(),'semantic_map_sha256':hashlib.sha256(semantic_path.read_bytes()).hexdigest() if semantic_path.exists() else 'absent','source_format_style_sha256':source_format['style_sha256'],'source_formatter_version':source_format['formatter'] or 'unavailable','ctree_functions':str(ctree_count),'created_utc':datetime.datetime.now(datetime.timezone.utc).isoformat()}.items():db.execute('INSERT INTO metadata VALUES(?,?)',(k,v))
  db.execute('INSERT INTO metadata VALUES(?,?)',('original_index_exports',json.dumps(dict(inputs=index_inputs,selection=project_config.get('analysis',{}).get('index_exports',[]),additional=project_config.get('analysis',{}).get('additional_index_exports',[])),sort_keys=True)))
+ db.execute('INSERT INTO metadata VALUES(?,?)',('inactive_legacy_translations',json.dumps(inactive_translations,sort_keys=True)))
+ if reservations_seen!=set(reservations):raise ValueError('Zero-filled reservation correction refers to a missing selected original')
+ db.execute('INSERT INTO metadata VALUES(?,?)',('zero_filled_reservations',json.dumps(list(reservations.values()),sort_keys=True)))
  db.commit();assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok';assert not db.execute('PRAGMA foreign_key_check').fetchall()
  totals={k:sum(x[k] for x in metrics) for k in ['functions','pseudocode','failures','instruction_words','symbols','data_refs']};totals['edges']=len(graph);totals['indirect_transfers']=db.execute('SELECT count(*) FROM indirect_transfers').fetchone()[0];totals['unresolved_targets']=sum(e['resolution']=='unresolved_target' for e in graph);totals['overlay_context_edges']=sum(e['resolution']=='overlay_context_required' for e in graph)
  totals['semantic_aliases']=len(semantic.get('functions',[]));totals['semantic_structures']=len(semantic.get('structures',[]))
@@ -198,7 +213,11 @@ def main(no_format=False, original_only=False):
  db.close();tmp.replace(path)
  write(project_path('callgraph', 'status/callgraph.json'),dict(identity='image:address',nodes=nodes,edges=graph));write(R/'status/code-gaps.json',gaps);write(R/'status/decompilation-failures.json',failures)
  from project_context import queue
- progress=dict(phase='environment preparation',translation_queue=queue(R,project_config,limit=1)['counts'],metrics=metrics,totals=totals,limitations=['Function boundaries and code/data classification are discovery results, not fully audited.','Indirect transfers and overlay-context edges require future proof.','Hex-Rays failures are explicit and do not suppress MIPS listings.','Runtime checks are separate from complete translation bindings.'])
+ if original_only:
+  queue_result=json.loads(subprocess.check_output([sys.executable,'-B',str(Path(__file__).with_name('xport.py')),'--project',str(R),'project_context','queue','--limit','1'],text=True,encoding='utf-8'))
+ else:
+  queue_result=queue(R,project_config,limit=1)
+ progress=dict(phase='environment preparation',translation_queue=queue_result['counts'],metrics=metrics,totals=totals,limitations=['Function boundaries and code/data classification are discovery results, not fully audited.','Indirect transfers and overlay-context edges require future proof.','Hex-Rays failures are explicit and do not suppress MIPS listings.','Runtime checks are separate from complete translation bindings.'])
  progress['function_similarity']=similarity_summary
  progress['source_index']=source_summary
  if ledger:

@@ -1,0 +1,24 @@
+# Binding manifests and address checks
+
+## Shared original bodies
+
+Reviewed shared bodies may use `analysis.shared_function_origins`, a SHA-bound project manifest. Schema `xport-shared-function-origins-v1` retains byte-identical origin units. Schema `xport-shared-function-origins-v2` also permits a row with `relocated_bodies` (path/SHA) and `relocated_group`: its `xport-local-jump-origins-v1` certificate enumerates the complete image/address/original-hash set. The validator reconstructs every instruction from current original images and the index, retaining registers, constants, NOPs, chunk layout and branch/delay-slot topology; only internal non-linking `J` destinations may differ by corresponding instruction index. GP dependence, observed RA, outgoing calls/jumps, indirect dispatch, conditional exits, missing coverage and chunk fallthrough are rejected. This narrow structural check does not replace full C, ABI, data/layout, aliasing and residency review. Bind one marker-free C body with its complete original-occurrence comment and SHA-bound semantic review; never fabricate equal raw hashes or create wrappers solely to obtain reuse credit.
+
+## Queue exclusions and native replacements
+
+Queue exclusions use project-local `analysis.decompilation_exclusions`. Schema1: duplicate `groups`. Schema2 adds `removals`: image, integer address, original sha256, reason `user_removal`, explicit human authorization text and nonempty `{path, sha256}` evidence. Record actual authorization before removal. Queue reads reject stale originals/evidence and duplicate identities; preserve original inventory/bindings. Report removals separately from SDK exclusions and translations.
+
+For a reviewed zero-filled overlay reservation, a removal may additionally use `accounting_kind: zero_filled_overlay_reservation`. Original-only indexing verifies the complete zero body, chunks and bound authorization, retains its historical row with boundary status `rejected_zero_filled_overlay_reservation`, marks its symbol as a reservation and excludes it from direct call-target candidates. This corrects accounting without changing accepted exports or granting SDK/translation credit.
+
+Schema3 `native_replacements`: image/address/sha256, `reason: native_file_replacement`, `reviewed: true`, scope, source/symbol/source_body_sha256, nonempty SHA-bound evidence. Authority: kind `runtime_file_access`, path `@xport/docs/DECOMP_REFERENCE.md`, current sha256/exact quote. Optional dependencies bind source/symbol/body hash. Validate originals/authority/evidence/bodies; no SDK/MIPS credit or waiver of final checks
+
+
+Save replacements use `native_save_replacement`, kind `runtime_game_save` and the exact quote starting `Replace card-sector I/O, card managers`. Apply schema-3 checks; retain payload/gameplay
+
+Movie replacements use `native_movie_replacement`, kind `runtime_game_movie` and the exact quote starting `Fullscreen movies call xport_fmv_play;`. Apply schema-3 checks; retain scene logic and final verification
+
+## GP address expressions
+
+`X gp_audit --complete-bindings` reads current complete bindings without native derived tables. Optional repeatable `--image IMAGE` and `--address 0xADDRESS` select their intersection before binding validation; every requested image/address must exist in that selection. Selected stale original/source hashes still fail. Besides code literals, the check reports exact `gp +/- constant` first arguments of shared scalar accessors or `psx_addr` when one top-level `const uint32 gp` equals the reviewed GP and every use stays in those expressions. Mutation, escaping/shadowed names, directives and unsupported expressions remain unresolved. Comments and strings supply no address credit. Formula matches are reported separately from literals; this is an address check, not an effect-order, callee or equivalence proof. Review remaining unresolved indexed addresses semantically; missing literals prove neither mismatch nor correctness.
+
+The same formula check accepts a numeric left operand equal to the reviewed GP, with a bounded constant right operand and 32-bit address wrapping. Addresses in direct same-file unmarked `static` helpers are reported with current body hashes and call paths, bounded to eight helper levels and 64 helpers. Original markers/canonical original names, ambiguous definitions, macro names, pointer/member calls, shadowing, declarations and unevaluated uses do not supply helper credit. A public unmarked helper is included only when the marked owner consists solely of its direct call, optionally returned; further public callees remain excluded. These matches describe the represented address, not callee execution, argument equivalence or original effects. Keep full owner/dependency audits current; a matching address cannot replace them. Suspect-base literals are checked in the included helpers too.

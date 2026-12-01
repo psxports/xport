@@ -31,17 +31,24 @@ class GteMathSdkTests(unittest.TestCase):
                      'xport_gte_read_data', 'xport_gte_read_flag',
                      'xport_gte_write_control', 'xport_gte_read_control',
                      'MulMatrix0', 'MulMatrix2', 'SetMulMatrix',
-                     'ApplyMatrixSV', 'OuterProduct0'):
+                     'ApplyMatrixSV', 'ApplyMatrixLV', 'OuterProduct0', 'CompMatrix',
+                     'VectorNormal', 'VectorNormalS', 'VectorNormalSS',
+                     'xport_gte_bind_normalization_profile', 'InitGeom'):
             collect(name)
         declarations = ''.join(body.split('{', 1)[0].strip() + ';\n' for body in bodies.values())
         globals_start = source.index('static PsxGteSnapshot gte;')
         globals_end = source.index('/* Functions. */', globals_start)
-        closure = source[globals_start:globals_end] + declarations + ''.join(bodies.values())
+        profile_start = source.index('static const sint16 *normalization_profile_table;')
+        profile_end = source.index('void xport_gte_bind_normalization_profile', profile_start)
+        reciprocal = re.search(r'static const sint16 psyq_rsqrt_table\[192\] = \{.*?\};', source, re.S).group()
+        closure = (source[globals_start:globals_end] + source[profile_start:profile_end] +
+                   reciprocal + '\n' + declarations + ''.join(bodies.values()))
         fixture = r'''
 #include "psx.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 /* Native fixture memory backend */
 
 
@@ -98,6 +105,96 @@ int main(void)
     assert((sint32)xport_gte_read_data(9) == 32767);
     assert((sint32)xport_gte_read_data(11) == -32768);
     assert(other.pad == 0x11223344);
+
+    MATRIX composition_left = {{{4096,0,0},{0,4096,0},{0,0,4096}}, {17,18,19}};
+    MATRIX composition_right = {{{1024,2048,3072},{-4096,512,256},{4,8,-16}}, {65557,-65514,23}};
+    MATRIX composition, left_alias = composition_left, right_alias = composition_right;
+    xport_gte_write_control(5, 123456);
+    assert(CompMatrix(&composition_left, &composition_right, &composition) == &composition);
+    assert(memcmp(composition.m, composition_right.m, 18) == 0);
+    assert(*(const uint16 *)((uint8 *)&composition + 18) == 0xFFFF);
+    assert(composition.t[0] == 38 && composition.t[1] == 40 && composition.t[2] == 42);
+    assert((sint32)xport_gte_read_data(25) == 21);
+    assert((sint32)xport_gte_read_data(26) == 22);
+    assert((sint32)xport_gte_read_data(27) == 23);
+    assert(xport_gte_read_control(5) == 123456);
+    assert(CompMatrix(&composition_left, &right_alias, &right_alias) == &right_alias);
+    assert(memcmp(&composition, &right_alias, sizeof(composition)) == 0);
+    assert(CompMatrix(&left_alias, &composition_right, &left_alias) == &left_alias);
+    assert(memcmp(&composition, &left_alias, sizeof(composition)) == 0);
+
+    MATRIX lv_identity = {{{4096,0,0},{0,4096,0},{0,0,4096}}, {0,0,0}};
+    VECTOR lv_input = {12345,-23456,32768,123};
+    struct { uint32 before; VECTOR value; uint32 after; } lv_output = {17,{0,0,0,99},19};
+    xport_gte_write_control(0, 0);
+    xport_gte_write_control(5, 123456);
+    xport_gte_write_data(0, 0x12345678);
+    xport_gte_write_data(25, 777);
+    assert(ApplyMatrixLV(&lv_identity, &lv_input, &lv_output.value) == &lv_output.value);
+    assert(lv_output.value.vx == 12345 && lv_output.value.vy == -23456 && lv_output.value.vz == 32768);
+    assert(lv_output.value.pad == 0 && lv_output.before == 17 && lv_output.after == 19);
+    assert(xport_gte_read_control(0) == 4096 && xport_gte_read_control(5) == 123456);
+    assert(xport_gte_read_data(25) == 12345 && (sint32)xport_gte_read_data(26) == -23456);
+    assert(xport_gte_read_data(27) == 0 && xport_gte_read_data(0) == 0x12345678);
+    lv_input.vx = 1073741824;
+    lv_input.vy = (sint32)0x80000000;
+    lv_input.vz = -1073741824;
+    ApplyMatrixLV(&lv_identity, &lv_input, &lv_output.value);
+    assert(lv_output.value.vx == -1073741824 && lv_output.value.vy == 0 && lv_output.value.vz == -1073741824);
+    VECTOR lv_alias = lv_input;
+    assert(ApplyMatrixLV(&lv_identity, &lv_alias, &lv_alias) == &lv_alias);
+    assert(memcmp(&lv_alias, &lv_output.value, sizeof(lv_alias)) == 0);
+    MATRIX lv_matrix_alias = lv_identity;
+    ApplyMatrixLV(&lv_matrix_alias, &lv_input, (VECTOR *)&lv_matrix_alias);
+    assert(memcmp(&lv_matrix_alias, &lv_output.value, sizeof(VECTOR)) == 0);
+    lv_identity.m[0][0] = 32767;
+    lv_input.vx = 32767;
+    lv_input.vy = lv_input.vz = 0;
+    ApplyMatrixLV(&lv_identity, &lv_input, &lv_output.value);
+    assert(lv_output.value.vx == 262128 && xport_gte_read_data(25) == 262128);
+    assert(xport_gte_read_data(9) == 32767 && (xport_gte_read_flag() & 0x81000000) == 0x81000000);
+    assert(ApplyMatrixLV(NULL, &lv_input, &lv_output.value) == &lv_output.value);
+    assert(ApplyMatrixLV(&lv_identity, NULL, &lv_output.value) == &lv_output.value);
+    assert(ApplyMatrixLV(&lv_identity, &lv_input, NULL) == NULL);
+
+    sint16 profile[512] = {0};
+    profile[0] = 4046;
+    profile[191] = 5992;
+    profile[256] = 7276;
+    profile[320] = 4096;
+    VECTOR normalized = {32767,32767,32767,0x12345678};
+    SVECTOR short_normalized = {0,0,0,12345};
+    xport_gte_write_data(8, 123);
+    xport_gte_bind_normalization_profile(profile, -320, 512, 1);
+    assert(xport_gte_read_data(8) == 123);
+    assert((uint32)VectorNormalS(&normalized, &short_normalized) == 0xBFFD0003);
+    assert(short_normalized.vx == 5991 && short_normalized.vy == 5991 && short_normalized.vz == 5991);
+    assert(short_normalized.pad == 12345);
+    assert(xport_gte_read_data(8) == 5992);
+    assert(xport_gte_read_data(25) == 32767 * 5992);
+    assert(xport_gte_read_data(9) == 32767);
+    assert(xport_gte_read_data(30) == 0xBFFD0003);
+    assert(xport_gte_read_data(31) == 1);
+    assert((uint32)VectorNormal(&normalized, &normalized) == 0xBFFD0003);
+    assert(normalized.vx == 5991 && normalized.vy == 5991 && normalized.vz == 5991);
+    assert(normalized.pad == 0x12345678);
+    short_normalized.vx = short_normalized.vy = short_normalized.vz = -32768;
+    assert(VectorNormalSS(&short_normalized, &short_normalized) == 0xC0000000);
+    assert(short_normalized.vx == -8092 && short_normalized.vy == -8092 && short_normalized.vz == -8092);
+    assert(short_normalized.pad == 12345);
+    InitGeom();
+    normalized.vx = normalized.vy = normalized.vz = 0;
+    assert(VectorNormalS(&normalized, &short_normalized) == 0);
+    assert(short_normalized.vx == 0 && short_normalized.vy == 0 && short_normalized.vz == 0);
+    assert(xport_gte_read_data(8) == 7276);
+    xport_gte_bind_normalization_profile(profile, -320, 512, 0);
+    normalized.vx = 4096;
+    assert(VectorNormalS(&normalized, &short_normalized) == 16777216);
+    assert(short_normalized.vx == 4096 && short_normalized.vy == 0 && short_normalized.vz == 0);
+    xport_gte_bind_normalization_profile(NULL, 0, 0, 0);
+    normalized.vx = 0;
+    assert(VectorNormalS(&normalized, &short_normalized) == 0);
+    assert(xport_gte_read_data(8) == 0);
     return 0;
 }
 '''

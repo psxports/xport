@@ -207,7 +207,7 @@ def decoded_frames(ffmpeg, path, log):
     return counts[-1]
 
 
-def convert(root, config, ffmpeg=None):
+def convert(root, config, ffmpeg=None, force=False):
     root = Path(root).resolve()
     sources = sorted(path for path in (root/'bin/DATA').rglob('*') if path.is_file() and path.suffix.lower() == '.str')
     selected = config.get('video', {}).get('sources')
@@ -284,14 +284,17 @@ def convert(root, config, ffmpeg=None):
         old = next((clip for clip in previous.get('clips', []) if clip.get('source') == source), None)
         if destination.exists():
             old_encoder = old.get('encoder') if old else None
-            if (not old or any(old.get(key) != value for key, value in identity.items() if key != 'encoder')
+            if (not old or old.get('source_sha256') != source_hash
+                    or old.get('output') != destination.relative_to(root).as_posix()
+                    or (not force and any(old.get(key) != value for key, value in identity.items() if key != 'encoder'))
                     or not isinstance(old_encoder, dict) or not old_encoder.get('path')
                     or not old_encoder.get('version') or 'sha256' not in old_encoder
                     or old.get('sha256') != digest(destination)):
                 raise ValueError('Unverified or modified MP4 already exists: '+str(destination))
-            # retain the actual producing encoder when a verified asset is reused
-            clips.append(old)
-            continue
+            if not force:
+                # retain the actual producing encoder when a verified asset is reused
+                clips.append(old)
+                continue
         output.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='encode-', dir=status) as temporary:
             encoded = Path(temporary)/'movie.mp4'
@@ -312,7 +315,12 @@ def convert(root, config, ffmpeg=None):
             if info['audio']:
                 run([executable, '-nostdin', '-v', 'error', '-xerror', '-i', str(encoded),
                      '-map', '0:a:0', '-vn', '-f', 'null', '-'], status/(name+'.audio-verify.log'))
-            os.link(encoded, destination)
+            if force and destination.exists():
+                if old.get('sha256') != digest(destination):
+                    raise ValueError('MP4 changed during re-encoding: '+str(destination))
+                os.replace(encoded, destination)
+            else:
+                os.link(encoded, destination)
         clips.append(dict(**identity, output=destination.relative_to(root).as_posix(), bytes=destination.stat().st_size,
                           sha256=digest(destination), runtime_binding='pending_webcodecs_integration'))
         atomic_json(manifest_path, dict(schema=1, clips=clips, unsupported=unsupported))
@@ -326,9 +334,10 @@ def convert(root, config, ffmpeg=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ffmpeg', help='FFmpeg executable with psxstr, MDEC, libx264 and AAC')
+    parser.add_argument('--force', action='store_true', help='Re-encode verified existing outputs and replace only after successful decoding checks')
     args = parser.parse_args()
     root, config = load_project()
-    result = convert(root, config, args.ffmpeg)
+    result = convert(root, config, args.ffmpeg, force=args.force)
     print(json.dumps(dict(status=result['status'], converted=len(result['clips']), unsupported=result['unsupported']), indent=2))
 
 

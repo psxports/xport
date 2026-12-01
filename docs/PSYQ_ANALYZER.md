@@ -80,6 +80,8 @@ The startup supervisor selects this detector by default (`analysis.sdk_detector:
 
 The publisher refuses calls outside the running startup `psyq` stage. It does not migrate an existing coverage scope. The four-project benchmark uses the read-only analysis path and never invokes this publisher. Explicit `analysis.sdk_detector: "ghidra"` retains legacy startup recognition; no silent fallback is permitted. Supplemental Ghidra decompilation remains a separate startup requirement.
 
+The publisher supports both PS-X EXE and reviewed single-load raw images. Revalidate each profile's GP before scanning. Raw images require exactly one explicit bounded `code_ranges` span; map it through the original load base/file offset, keep prefix/tail data out of the scan and retain the entire original-file hash. Missing, multiple or invalid code ranges fail. Load the complete catalog once for the batch; do not narrow SDK versions by the legacy Ghidra version guess. `test_psyq_project_raw.py` checks these publication mappings.
+
 ## Compare with preserved Ghidra results
 
 ```powershell

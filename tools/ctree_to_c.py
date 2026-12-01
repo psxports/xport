@@ -9,6 +9,7 @@ from dataclasses import dataclass,asdict
 from pathlib import Path
 
 from ida_ctree_schema import validate as validate_ctree
+from source_index import mask_c
 
 
 CONTRACT="xport-ctree-transform-v1"
@@ -254,7 +255,14 @@ class Translator:
             if re.search(pattern,code): forbidden.append(pattern)
         if forbidden:
             self.fail(None,"readability-rejection","Generated register VM or instruction dispatcher")
-        return code
+        # Normalize reviewed manifest types and generated expressions to SDK aliases
+        aliases = {f'uint{bits}_t': f'uint{bits}' for bits in (8, 16, 32, 64)}
+        aliases.update({f'int{bits}_t': f'sint{bits}' for bits in (8, 16, 32, 64)})
+        aliases.update(uintptr_t='uintptr', intptr_t='intptr', size_t='uintptr')
+        pattern = re.compile(r'\b(?:' + '|'.join(aliases) + r')\b')
+        for hit in reversed(list(pattern.finditer(mask_c(code)))):
+            code = code[:hit.start()] + aliases[hit[0]] + code[hit.end():]
+        return code.replace('#include <stdint.h>', '#include "xport.h"')
 
 
 def validate_manifest(manifest,ctree_path):

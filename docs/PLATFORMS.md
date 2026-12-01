@@ -29,7 +29,7 @@ Release on x86 and x64 selects xcrt when `UseXcrt` is enabled. `/p:UseXcrt=false
 
 ## Pointer and format boundaries
 
-Host pointers, callbacks and pointer arithmetic retain pointer width (`uintptr_t`, `intptr_t`, `size_t`, `ptrdiff_t` where appropriate). Original PS1 addresses, offsets, registers, DMA tags and asset/save fields retain their original fixed widths. Do not mechanically widen guest words or serialize native structures containing pointers.
+Host pointers, callbacks and pointer arithmetic retain pointer width (`uintptr` and `intptr`; `size_t`/`ptrdiff_t` only at standard/platform API boundaries). Original PS1 addresses, offsets, registers, DMA tags and asset/save fields retain their original fixed widths. Do not mechanically widen guest words or serialize native structures containing pointers.
 
 Register complete native OT/packet pools through `gpu_register_packet_range`. The registry maps full host addresses to independent 24-bit links. On x64, unregistered native OT/packet pointers passed to chain helpers are rejected instead of being truncated. Numeric guest links and terminators remain valid for `setaddr`; registered pointers use the same registry. A registered pool must stay alive while its links can be used; this API does not unregister temporary allocations.
 

@@ -1,7 +1,26 @@
 """Resolve explicitly reviewed resident parents without inferring active overlay identities"""
+from pathlib import Path
 
 
-def resident_parents(config, profiles):
+def resident_spans(profile, root):
+    if root is None or not profile.get('loads'):
+        return [(row['start'], row['end']) for row in profile['segments']]
+    root = Path(root).resolve()
+    spans = []
+    for load in profile['loads']:
+        source = (root/load['path']).resolve()
+        if not source.is_relative_to(root) or not source.is_file():
+            raise ValueError('Resident load must use an existing project original')
+        offset = load.get('offset', 0)
+        size = source.stat().st_size-offset
+        if offset < 0 or size <= 0:
+            raise ValueError('Invalid resident original load bounds')
+        spans.append((load['base'], load['base']+size))
+    spans.extend((row['start'], row['end']) for row in profile['segments'] if row.get('class') == 'BSS')
+    return spans
+
+
+def resident_parents(config, profiles, *, root=None):
     selected = config.get('analysis', {}).get('resident_parents', {})
     if not isinstance(selected, dict):
         raise ValueError('Resident parent selection must be an image mapping')
@@ -12,9 +31,9 @@ def resident_parents(config, profiles):
         if (left.get('gp') != right.get('gp') or
                 right.get('gp_evidence', {}).get('source') not in ('runtime_initializer', 'entry_runtime_initializer')):
             raise ValueError('Resident parent requires matching GP and a direct initializer')
-        for a in left['segments']:
-            for b in right['segments']:
-                if a['start'] < b['end'] and b['start'] < a['end']:
+        for a, z in resident_spans(left, root):
+            for b, end in resident_spans(right, root):
+                if a < end and b < z:
                     raise ValueError('Resident parent and child load segments overlap')
     return selected
 

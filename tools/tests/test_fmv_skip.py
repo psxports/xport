@@ -19,13 +19,16 @@ class FmvSkipTests(unittest.TestCase):
 #include "psx.h"
 #include <assert.h>
 static const uint32 (*input)[2];
-static uint32 frame, observed_mask;
+static uint32 frame, observed_mask, use_override, override_calls;
+static const uint32 (*guest_input)[2];
+uint32 guest_buttons(void *context,sint32 controller) { assert(context==guest_input);++override_calls;return guest_input[frame][controller]; }
 uint32 xport_input_read(sint32 controller) { return input[frame][controller]; }
+''' + fixture.function(source, 'fmv_read_buttons') + r'''
 sint32 run(const uint32 (*samples)[2],uint32 count,uint32 controllers,uint32 skip_buttons,sint32 skip_held) {
- struct Policy { sint32 skip_held; } policy={0}, *presentation=&policy;
+ XportFmvPresentation policy={0}, *presentation=&policy;
  uint32 held=0,controller,buttons,interruption=0;
  sint32 skipped=0,skip_after_present=0;
- policy.skip_held=skip_held;input=samples;frame=0;observed_mask=0;
+ policy.skip_held=skip_held;policy.read_buttons=use_override?guest_buttons:NULL;policy.context=(void *)guest_input;input=samples;frame=0;observed_mask=0;override_calls=0;
 '''
         middle = '\n    for(frame=1;frame<count;++frame) {\n' + poll + '\n        if(skipped){observed_mask=interruption;return (sint32)frame;}\n    }\n    return 0;\n}\n'
         checks = r'''
@@ -52,6 +55,19 @@ int main(void) {
  assert(observed_mask==(PADLleft|PADstart));
  assert(run(end_first,2,1,PADRdown|PADstart,0)==1);
  assert(run(start_second,4,1,PADRdown|PADstart,0)==3);
+ const uint32 host_only[][2]={{0,0},{PADstart,0},{PADstart,0},{PADstart,0}};
+ const uint32 delayed_guest[][2]={{0,0},{0,0},{0,0},{PADstart,0}};
+ const uint32 no_guest[][2]={{0,0},{0,0},{0,0},{0,0}};
+ use_override=1;guest_input=delayed_guest;
+ assert(run(host_only,4,1,PADRdown|PADstart,0)==3);
+ assert(observed_mask==PADstart && override_calls==4);
+ guest_input=no_guest;
+ assert(run(host_only,4,1,PADRdown|PADstart,0)==0);
+ guest_input=p2;
+ assert(run(no_guest,4,1,PADRdown|PADstart,0)==1);
+ assert(observed_mask==PADstart);
+ assert(run(no_guest,4,2,PADRdown|PADstart,0)==0);
+
  return 0;
 }
 '''

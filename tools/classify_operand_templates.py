@@ -142,7 +142,8 @@ def main():
     config_path = root / 'xport-project.json'
     config = json.loads(config_path.read_text(encoding='utf-8-sig'))
     database = root / config['paths']['analysis_database']
-    exact_path = root / 'status/decompilation-units.json'
+    from function_work_units import manifest_path
+    exact_path = manifest_path(root, config)
     exact_sha = sha(exact_path.read_bytes())
     exact = json.loads(exact_path.read_text(encoding='utf-8-sig'))
     units = {row['unit']: row for row in exact['units']}

@@ -498,6 +498,15 @@
         "Static verification recovered the complete previous source/header byte hashes after removing only the added function/prototype; all210existing function bodies are unchanged. No new state or automatic allocator change.",
         "Compiled API boundaries and game integration remain unverified under the active Tekken3 static_only refactor policy; no runtime acceptance is implied."
       ]
+    },
+    "ApplyMatrixLV": {
+      "kind": "Authorized shared SDK correction with scoped native fixture; final consuming game target checks tracked separately",
+      "notes": [
+        "TwistedMetal3-xport/status/decomp-applymatrixlv-shared-implementation.json records explicit user authorization for the existing implementation repair and source identities",
+        "Original SCUS_942.49:8005B774 complete352byte MIPS and full available pseudocode establish rotation publication, signed16 IR high/low narrowing and commands41E012/49E012",
+        "TwistedMetal3-xport/status/decomp-applymatrixlv-sdk-test.json: actual shared GTE API fixture passes numeric endpoints, MAC/IR/FLAG, unrelated register preservation, guards, native padding, input/output and matrix/output aliasing, plus existing normalization/CompMatrix checks",
+        "Consumer native Debug/Release/Web scenarios and source/executable identities remain under TwistedMetal3-xport/status/decomp-current-native-integration.json; fixture success is not whole-game or original equivalence"
+      ]
     }
   }
 }

@@ -41,7 +41,7 @@ Before startup work, use the chat's "Approve for me" permission mode: approvals_
 7. Review SDK identities, initialize static SQLite inventory and validated reuse index. Preserve unknown boundaries, unresolved indirect targets and failed original decompilation as unknown
 8. Preserve the full game-function queue for decomp; do not translate callees during setup. Create DuckStation.bat and deploy isolated settings/data for the actually reserved roles (new projects: user and audit), preserving BIOS/licenses and user sessions
 9. At the end of setup, discover the game's real Memory Card icon and establish its writer/resource provenance. Produce exact 16x16 indexed ICO at src/platform/win/icon.ico, with local MAINICON binding. No guessed texture, cover art, resizing or default icon substitution
-10. Run the final native build only after icon acceptance, then publish the compact handoff and stage src plus root cover.png/README.md through X stage_sources. Complete the goal only after supervisor complete and all requested startup deliverables are verified
+10. Run the final native build only after icon acceptance, then publish the compact handoff and stage the mandatory paths defined in [AGENTS.md](../AGENTS.md) through X stage_sources. Complete the goal only after supervisor complete and all requested startup deliverables are verified
 
 ## Technical routing
 

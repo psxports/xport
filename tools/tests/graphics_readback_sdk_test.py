@@ -74,6 +74,7 @@ void *psx_addr(uint32 a, size_t n) { assert(a <= sizeof(fixture_ram) && n <= siz
 static sint32 gpu_guest_address(const void *p, uint32 *a) { (void)p; (void)a; return 0; }
 static void gpu_observe_dma_direction(void) { assert(0); }
 static void gpu_observe_ot(uint32 a, const uint32 *p, sint32 n) { (void)a; (void)p; (void)n; assert(0); }
+static void gpu_observe_prim_port(const uint32 *p, uint32 n) { (void)p; (void)n; assert(0); }
 void gpu_draw_env_native(DRAWENV *environment, sint32 x, sint32 y) { assert(environment && x == 0 && y == 0); ++draw_calls; }
 __declspec(noreturn) static void fixture_abort(void) { longjmp(division_trap, 1); }
 #define abort fixture_abort

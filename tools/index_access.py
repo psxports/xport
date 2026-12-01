@@ -617,12 +617,12 @@ def select_sites(db, lo, hi, scope, bindings, function=None, direction=None, unr
         params.append(direction)
     rows = db.cursor()
     rows.row_factory = sqlite3.Row
-    rows.execute(f'SELECT * FROM sites WHERE {condition} ORDER BY source, line, rowid', params)
+    rows.execute(f'SELECT rowid AS site_id,* FROM sites WHERE {condition} ORDER BY source, line, rowid', params)
     exact, pending, anchors, bound = [], [], [], []
     for row in rows:
         if scope is not None and row['symbol'] not in scope:
             continue
-        info = {key: row[key] for key in ('source', 'symbol', 'line', 'operation', 'direction', 'expression')}
+        info = {key: row[key] for key in ('source', 'symbol', 'line', 'operation', 'direction', 'expression', 'site_id')}
         start, end = row['lo'], row['hi']
         if start is not None and end is not None:
             if start < hi and end > lo:
@@ -799,6 +799,140 @@ def query(db, args, *, lo=None, hi=None, scope=None, resolution=None, writer_cac
     return result
 
 
+def dynamic_fixed_base(expression):
+    """Retain additive fixed bases without guessing an indexed extent."""
+    terms = []
+
+    def split(tree, sign=1):
+        if isinstance(tree, ast.BinOp) and isinstance(tree.op, (ast.Add, ast.Sub)):
+            split(tree.left, sign)
+            split(tree.right, sign if isinstance(tree.op, ast.Add) else -sign)
+        else:
+            terms.append((tree, sign, literal(tree)))
+
+    tree = expression_tree(expression)
+    if tree is None:
+        return None
+    split(tree)
+    anchors = [(value, sign) for _, sign, value in terms
+               if value is not None and ((value >= 0x80000000 and guest_address(value) is not None)
+                                         or BASE <= value < END)]
+    dynamic = [(tree, sign) for tree, sign, value in terms if value is None]
+    if len(anchors) != 1 or anchors[0][1] != 1 or not dynamic:
+        return None
+    constant = sum(sign * value for _, sign, value in terms if value is not None)
+    address = guest_address(constant)
+    if address is None:
+        return None
+    return address, ' '.join(('+' if sign == 1 else '-') + '(' + ast.unparse(tree) + ')'
+                             for tree, sign in dynamic)
+
+
+def owner_candidates(db, args, ranges, scope, resolution):
+    """Rank observed overlapping spans without assigning semantic ownership."""
+    bindings, truncated = resolution
+    sites, unknown = {}, {}
+    for lo, hi in ranges:
+        exact, pending, anchors, bound = select_sites(db, lo, hi, scope, bindings)
+        for site in exact + bound:
+            if args.function and site['symbol'] not in args.function:
+                continue
+            key = site['site_id'], site['lo'], site['hi']
+            # Prefer direct evidence when the same site also has an argument witness
+            if key not in sites or 'call_chain' not in site:
+                sites[key] = site
+        for site in pending + anchors:
+            if args.function and site['symbol'] not in args.function:
+                continue
+            if site['direction'] == 'anchor':
+                continue
+            key = site['site_id'], site.get('lo', site.get('known_start'))
+            unknown[key] = site
+    groups, bulk = [], []
+    # Wide copies must not join otherwise independent globals into one giant owner
+    for site in sorted(sites.values(), key=lambda s: (s['lo'], s['hi'], s['source'], s['line'])):
+        if site['hi'] - site['lo'] > 256:
+            bulk.append(site)
+            continue
+        if groups and site['lo'] < groups[-1]['hi']:
+            group = groups[-1]
+            group['hi'] = max(group['hi'], site['hi'])
+            group['sites'].append(site)
+        else:
+            groups.append(dict(lo=site['lo'], hi=site['hi'], sites=[site]))
+    file_hashes = dict(db.execute('SELECT source,sha256 FROM files'))
+    native = defaultdict(Counter)
+    for source, symbol, field, direction in db.execute('SELECT source,symbol,field,direction FROM native_members'):
+        if '.' in field or '->' in field:
+            native[source, symbol][field] += 1
+    candidates = []
+    for group in groups:
+        rows = group['sites']
+        readers = sorted({(s['source'], s['symbol']) for s in rows if s['direction'] == 'r'})
+        writers = sorted({(s['source'], s['symbol']) for s in rows if s['direction'] == 'w'})
+        direct = sum('call_chain' not in s and SCALAR.fullmatch(s['operation']) is not None for s in rows)
+        widths = sorted({s['hi'] - s['lo'] for s in rows})
+        overlaps = [s for s in bulk if s['lo'] < group['hi'] and s['hi'] > group['lo']]
+        loans = sum(s['direction'] == 'view' for s in rows)
+        symbols = set(readers + writers)
+        hints = Counter()
+        for identity in symbols:
+            hints.update(native[identity])
+        known_anchors = [s for s in unknown.values()
+                         if group['lo'] <= s.get('lo', s.get('known_start') or -1) < group['hi']]
+        score = direct * 10 + len(rows) - 5 * max(0, len(writers) - 1) - 10 * len(overlaps) - 3 * loans
+        group.update(
+            address=f"0x{group['lo'] | 0x80000000:08X}" if group['lo'] < DRAM_SIZE else f"0x{group['lo']:08X}",
+            bytes=group['hi'] - group['lo'], score=score, site_count=len(rows),
+            direct_scalar_sites=direct, call_bound_sites=sum('call_chain' in s for s in rows),
+            access_widths=widths, operations=dict(Counter(s['operation'] for s in rows)),
+            readers=[dict(source=s, symbol=n) for s, n in readers],
+            writers=[dict(source=s, symbol=n) for s, n in writers],
+            owner_hints=[dict(field=f, cooccurrences=n) for f, n in hints.most_common(8)],
+            blockers=[name for name, present in (
+                ('no_indexed_writer', not writers), ('multiple_writer_functions', len(writers) > 1),
+                ('address_loans_unknown_effects', loans), ('overlapping_bulk_access', overlaps),
+                ('unknown_extent_anchor', known_anchors), ('mixed_access_widths', len(widths) > 1)) if present],
+            bulk_dependencies=overlaps, unknown_extent_anchors=known_anchors,
+            required_review=['semantic_owner', 'init_reset_release', 'overlay_lifetime', 'dynamic_aliases', 'original_behavior'],
+            query=f"X index_access --range 0x{group['lo'] | 0x80000000 if group['lo'] < DRAM_SIZE else group['lo'] - BASE:X}:{group['hi'] - group['lo']} --dependencies",
+        )
+        for site in rows:
+            site.pop('sequence', None)
+            site['source_sha256'] = file_hashes.get(site['source'])
+        candidates.append(group)
+    candidates.sort(key=lambda g: (-g['score'], -g['direct_scalar_sites'], g['lo']))
+    dynamic_groups = {}
+    for site in unknown.values():
+        result = dynamic_fixed_base(site['expression'])
+        if result is None:
+            continue
+        address, offset = result
+        if not any(lo <= address < hi for lo, hi in ranges):
+            continue
+        group = dynamic_groups.setdefault(address, dict(
+            lo=address, extent='unknown', sites=[],
+            blockers=['dynamic_index_domain', 'init_reset_release', 'overlay_lifetime']))
+        group['sites'].append(dict(site, dynamic_offset=offset))
+    dynamic_groups = sorted(dynamic_groups.values(), key=lambda g: (-len(g['sites']), g['lo']))
+    return dict(candidate_count=len(candidates), candidates=candidates[:args.limit],
+                returned_direct_scalar_sites=sum(g['direct_scalar_sites'] for g in candidates[:args.limit]),
+                dynamic_base_candidate_count=len(dynamic_groups), dynamic_base_candidates=dynamic_groups[:args.limit],
+                coverage=dict(exact_or_call_bound_sites=len(sites),
+                              grouped_sites=sum(g['site_count'] for g in candidates),
+                              direct_scalar_sites=sum(g['direct_scalar_sites'] for g in candidates),
+                              wide_span_sites=len(bulk), unknown_or_unbounded_sites=len(unknown)),
+                wide_spans=bulk[:args.limit],
+                unresolved_by_function=unresolved_summary(db, scope, set(args.function), bindings, args.limit),
+                source_sha256=hashlib.sha256(json.dumps(sorted(file_hashes.items())).encode()).hexdigest(),
+                call_search_truncated=truncated,
+                limits=LIMITS + ' Candidates join strictly overlapping spans, not adjacent globals. '
+                'Spans over 256 bytes are separate bulk dependencies. Scores rank observed accessor reduction only. '
+                'Native member cooccurrence is a navigation hint, never ownership/type proof. '
+                'DRAM mirrors are normalized; image/overlay lifetime separation is not inferred. '
+                'Unknown aliases and extents can affect every candidate; no automatic replacement is authorized.')
+
+
 def number(value):
     return int(value, 0)
 
@@ -837,6 +971,8 @@ def main():
     parser.add_argument('--range', action='append', metavar='ADDRESS:SIZE', default=[],
                         help='batch multiple ranges in one refresh and call search')
     parser.add_argument('--inventory', action='store_true', help='search all DRAM and scratchpad addresses')
+    parser.add_argument('--owner-candidates', action='store_true',
+                        help='rank overlapping global spans with all sites, writer/borrow blockers and native owner hints')
     parser.add_argument('--native-field', action='append', default=[], metavar='OBJECT.MEMBER',
                         help='query cached lexical native-field producers/consumers and ancestor loans; repeat to batch')
     parser.add_argument('--function', action='append', default=[], metavar='SYMBOL',
@@ -870,7 +1006,7 @@ def main():
             parser.error('--worklist cannot be combined with summary query/import')
         if (args.address is not None or args.size is not None or args.range or args.inventory or args.native_field
                 or args.function or args.root or args.unresolved or args.reads or args.writes or args.dependencies
-                or args.reads_before_write or args.triage or args.rebuild or args.refresh_only):
+                or args.reads_before_write or args.triage or args.owner_candidates or args.rebuild or args.refresh_only):
             parser.error('summary operations cannot be combined with access-index operations')
         if args.output is not None and (args.output.suffix.lower() != '.json'
                                        or args.output.resolve() == cache_path.resolve()):
@@ -906,10 +1042,13 @@ def main():
         parser.error('size requires an address')
     if args.refresh_only and (args.address is not None or args.range or args.inventory or args.native_field or args.function
                               or args.root or args.unresolved or args.reads or args.writes
-                              or args.dependencies or args.reads_before_write or args.triage):
+                              or args.dependencies or args.reads_before_write or args.triage or args.owner_candidates):
         parser.error('--refresh-only cannot be combined with a query')
     if args.triage and args.unresolved:
         parser.error('--triage already includes an unresolved inventory')
+    if args.owner_candidates and (args.native_field or args.unresolved or args.triage or args.reads
+                                  or args.writes or args.dependencies or args.reads_before_write):
+        parser.error('--owner-candidates includes reads, writes and unresolved inventory; use ranges/functions/root to scope')
     if args.output is not None and (args.output.suffix.lower() != '.json' or args.output.resolve() == cache_path.resolve()):
         parser.error('--output requires a .json path outside the SQLite cache')
     if args.inventory and (args.address is not None or args.range):
@@ -917,7 +1056,7 @@ def main():
     if args.native_field and (args.address is not None or args.range or args.inventory or args.root
                               or args.unresolved or args.reads_before_write or args.triage):
         parser.error('--native-field cannot be combined with address, root, unresolved or triage queries')
-    inventory = args.inventory or ((args.function or args.triage) and args.address is None and not args.range)
+    inventory = args.inventory or ((args.function or args.triage or args.owner_candidates) and args.address is None and not args.range)
     try:
         ranges = [(0, DRAM_SIZE), (BASE, END)] if inventory else [
             address_range(*map(number, item.split(':'))) for item in args.range]
@@ -952,6 +1091,10 @@ def main():
             resolution = read_call_cache(db)
         else:
             resolution = bound_parameters(db, scope)
+        if args.owner_candidates:
+            result = owner_candidates(db, args, ranges, scope, resolution)
+            write_report(args.output, {**state, **result})
+            return
         if args.triage:
             result = triage(db, args, ranges, scope, resolution)
             write_report(args.output, {**state, **result, 'limits': LIMITS})

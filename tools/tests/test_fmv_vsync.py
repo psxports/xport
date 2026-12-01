@@ -29,17 +29,18 @@ static void callback(void) {}
         source += fixture.function(psx, 'psx_bios_vsync_exchange')
         source += fixture.function(psx, 'psx_bios_vsync_callback')
         source += fixture.function(psx, 'VSyncCallbackPSX')
-        source += 'static void enter_movie(void) {\n' + save + '}\n'
+        source += 'static void enter_movie(sint32 preserve) {XportFmvPlayback options={0},*playback=preserve<0?NULL:&options;options.preserve_vsync=preserve>0;\n' + save + '}\n'
         source += 'static void leave_movie(void) {\n' + restore + '}\n'
         source += r'''
 int main(void) {
- uint32 mode, repeat;
- for(mode=0;mode<3;++mode)for(repeat=0;repeat<3;++repeat) {
+ uint32 mode, repeat;sint32 preserve;
+ for(preserve=-1;preserve<2;++preserve)for(mode=0;mode<3;++mode)for(repeat=0;repeat<3;++repeat) {
   (void)psx_bios_vsync_callback(NULL);
   if(mode==1)(void)psx_bios_vsync_callback(callback);
   if(mode==2)(void)VSyncCallbackPSX(0x80011CCC);
-  enter_movie();
-  assert(!bios_vsync_callback && !bios_vsync_native_callback);
+  enter_movie(preserve);
+  assert(bios_vsync_callback==(preserve>0 && mode==2 ? 0x80011CCC : 0));
+  assert(bios_vsync_native_callback==(preserve>0 && mode==1 ? callback : NULL));
   (void)VSyncCallbackPSX(0x80012710);
   leave_movie();
   assert(bios_vsync_callback==(mode==2 ? 0x80011CCC : 0));

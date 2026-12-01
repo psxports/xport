@@ -2,11 +2,19 @@
 
 Section routing and verification provenance: [LIBRARY.md](LIBRARY.md).
 
+## psx_addr_available
+
+`psx_addr_available(address, &available)` returns the existing DRAM or scratchpad mapping and the bytes remaining in that backing region, using the same segment/mirror rules as `psx_addr`. It does not read or copy those bytes and does not establish an asset or file length. A readable native address alias with unknown allocation extent returns NULL and sets available to zero; a null output pointer returns NULL. Unmapped guest addresses retain the mapper's error path. Existing `psx_addr(address, count)` behavior is unchanged. Callers still own codec validity and must keep every native access inside the returned span.
+
 ## Native DCPL command
 
 - `xport_gte_execute(0x680029)` owns the DCPL operation formerly implemented in Apocalypse. It consumes current RGBC, IR0/IR1..3 and far-color registers; applies signed44-bit accumulation wrapping, arithmetic shift12, signed IR saturation and RGB saturation; then publishes MAC/IR, the RGB FIFO and FLAG. Preserve the RGBC command byte
 - Only the reviewed `0x680029` encoding is enabled for opcode0x29; other encodings retain the unsupported-command path. Existing command implementations and GPU/OGL algorithms are unchanged
 - Use existing native44-bit wrap, floor-shift, IR/RGB limit and FLAG helpers. The signed44 minimum must shift to `INT32_MIN` without negating a narrowed `INT32_MIN`
+
+## __udivmoddi4PSX
+
+`uint64 __udivmoddi4PSX(uint64 dividend, uint64 divisor, uint64 *remainder)` returns the unsigned64 quotient. A nonnull native pointer receives the unsigned64 remainder after division; null skips the store. Inputs are values, so an output alias cannot alter them. A zero divisor calls the existing nonreturning `xport_mips_break(7)` before writing the output. There is no signed interpretation or narrowing to32 bits. Native build and consuming-game verification remain separate from this API contract.
 
 ## sprintfPSX
 
@@ -36,6 +44,10 @@ The historical constructor review did not establish a passing whole-GPU regressi
 
 - `psx_bios_vsync_callback(callback)` installs a typed native callback at the existing BIOS display-lane point and returns its previous native-domain pointer. It is separate from native IRQ0 and the later VSyncCallback lane used by SEQ. Numeric VSyncCallbackPSX and native display registration clear each other;ResetCallbackPSX clears both
 - P2 game-clock and SPU DMA event registrations use existing typed OpenEvent and matching native lifecycle APIs. Keep original event class/spec/mode and critical-section order;handles are opaque native pool values,not guest table addresses. AdvanceGameClock uses exact PsxEventCallback ABI with unchanged unsigned counter updates
+
+## PAD enable flag
+
+`void EnablePAD(void)` and `void DisablePAD(void)` set the existing BIOS PAD initialized flag and its `0x74B8` backing word to1 and0 respectively. Packet pointers, communication activity and rumble outputs retain their previous state. These APIs return no value; callers keep their existing initialization and buffer-lifetime contracts.
 
 ## Native root-counter stop
 

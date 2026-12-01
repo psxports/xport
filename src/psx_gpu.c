@@ -158,6 +158,20 @@ static uint32 frame_present_depth;
 static uint32 vram_version = 1;
 static uint32 vram_row_versions[GPU_VRAM_HEIGHT];
 static void gpu_render_list_invalidate(void);
+static void gpu_render_list_flush_suspended(void);
+static GpuVramBarrier vram_barrier;
+static sint32 render_list_replaying;
+
+void gpu_set_vram_barrier(GpuVramBarrier barrier)
+{
+    vram_barrier = barrier;
+}
+
+static void gpu_vram_access(const PSX_RECT *read, const PSX_RECT *write)
+{
+    if (vram_barrier && !render_list_replaying)
+        vram_barrier(read, write);
+}
 
 static void gpu_vram_invalidate_rows(sint32 y, sint32 height)
 {
@@ -191,6 +205,7 @@ uint32 gpu_vram_version(void)
 void gpu_set_raster(sint32 enabled)
 {
     enabled = enabled != 0;
+    gpu_render_list_flush_suspended();
     if (!enabled && frame_raster)
         gpu_vram_invalidate();
     frame_raster = enabled;
@@ -473,7 +488,7 @@ sint32 gpu_bind_psyq_state(const GpuPsyqStateBinding *binding)
     {
         uint32 physical = addresses[index] & 0x1fffffffu;
         uint32 segment = addresses[index] & 0xe0000000u;
-        if (index == 5u && addresses[index] == 0u)
+        if ((binding->native_state && index < 5u) || (index == 5u && addresses[index] == 0u))
             continue;
         if ((segment != 0u && segment != 0x80000000u && segment != 0xa0000000u) || physical > PSX_DRAM_SIZE - sizes[index] || ((index == 0u || index == 1u || index == 4u) && (physical & 3u)))
             return 0;
@@ -631,6 +646,16 @@ sint32 gpu_load_rect(uint32 source, sint32 x, sint32 y, sint32 width, sint32 hei
         source_offset = source_region == XPORT_DEVICE_REGION_RAM ? physical : source_region == XPORT_DEVICE_REGION_SCRATCHPAD ? physical - 0x1f800000u : 0u;
         xport_device_trace_begin(&operation, 0u, XPORT_DEVICE_GPU, XPORT_DEVICE_VRAM_UPLOAD, XPORT_DEVICE_DIRECTION_TO_DEVICE, 2u, 0xa0u);
         xport_device_trace_stage(&operation, XPORT_DEVICE_SUBMIT, XPORT_DEVICE_EVIDENCE_EXACT, source_region, source_offset, XPORT_DEVICE_REGION_VRAM, (uint32)(gpu_wrap_y(y) * GPU_VRAM_WIDTH + gpu_wrap_x(x)) * 2u, (uint32)(width * height) * 2u, 0xffffffffu);
+    }
+    if (vram_barrier)
+    {
+        if (x < -32768 || x > 32767 || y < -32768 || y > 32767 || width > 32767 || height > 32767)
+            gpu_vram_access(NULL, NULL);
+        else
+        {
+            PSX_RECT write = {(sint16)x, (sint16)y, (sint16)width, (sint16)height};
+            gpu_vram_access(NULL, &write);
+        }
     }
     gpu_vram_invalidate_rows(y, height);
     for (row = 0; row < height; ++row)
@@ -835,6 +860,7 @@ sint32 LoadImagePSX(PSX_RECT *rectangle, uint32 *pixels)
     sint32 column;
     if (!rectangle || !source || rectangle->w < 0 || rectangle->h < 0)
         return -1;
+    gpu_vram_access(NULL, rectangle);
     if (psyq_queue_bound)
     {
         uint32 rectangle_address;
@@ -866,12 +892,14 @@ sint32 LoadImagePSX(PSX_RECT *rectangle, uint32 *pixels)
 
 sint32 StoreImage(PSX_RECT *rectangle, uint32 *pixels)
 {
+    gpu_render_list_flush_suspended();
     gpu_observe_image(rectangle, pixels, 0);
     sint32 row;
     sint32 column;
     uint16 *destination = (uint16 *)pixels;
     if (!rectangle || !destination || rectangle->w < 0 || rectangle->h < 0)
         return -1;
+    gpu_vram_access(rectangle, NULL);
     gpu_vram_invalidate();
     for (row = 0; row < rectangle->h; ++row)
         for (column = 0; column < rectangle->w; ++column)
@@ -885,6 +913,8 @@ static void gpu_vram_copy(PSX_RECT *rectangle, sint32 x, sint32 y, XportDeviceOp
 {
     uint16 row_pixels[GPU_VRAM_WIDTH];
     sint32 first, last, step, row, column;
+    PSX_RECT write = {(sint16)gpu_wrap_x(x), (sint16)gpu_wrap_y(y), rectangle->w, rectangle->h};
+    gpu_vram_access(rectangle, &write);
     gpu_vram_invalidate_rows(y, rectangle->h);
     first = y > rectangle->y ? rectangle->h - 1 : 0;
     last = y > rectangle->y ? -1 : rectangle->h;
@@ -1027,6 +1057,7 @@ sint32 ClearImage(PSX_RECT *rectangle, uint8 red, uint8 green, uint8 blue)
         gpu_unobserved_transfer();
     if (!rectangle || rectangle->w < 0 || rectangle->h < 0)
         return -1;
+    gpu_vram_access(NULL, rectangle);
     if (xport_device_trace_enabled())
     {
         xport_device_trace_begin(&operation, 0u, XPORT_DEVICE_GPU, XPORT_DEVICE_VRAM_FILL, XPORT_DEVICE_DIRECTION_INTERNAL, 2u, 0x02u);
@@ -1679,6 +1710,7 @@ sint32 gpu_restore_raster(const GpuRasterState *state)
 {
     if (!gpu_valid_raster(state))
         return 0;
+    gpu_render_list_flush_suspended();
     gpu_apply_raster(state);
     return 1;
 }
@@ -1687,6 +1719,8 @@ sint32 gpu_import_raster(const GpuRasterState *state, const void *vram, size_t b
 {
     if (!gpu_valid_raster(state) || !vram || bytes != sizeof(VRAM))
         return 0;
+    gpu_render_list_flush_suspended();
+    gpu_vram_access(NULL, NULL);
     gpu_vram_invalidate();
     memmove(VRAM, vram, sizeof(VRAM));
     gpu_apply_raster(state);
@@ -1727,6 +1761,33 @@ static uint32 rgb555(uint16 c)
     return (r | (r >> 5)) << 16 | (g | (g >> 5)) << 8 | (b | (b >> 5));
 }
 
+typedef struct GpuRenderTextures
+{
+    uint16 *indices, *words;
+    uint32 count, capacity;
+} GpuRenderTextures;
+
+enum
+{
+    RENDER_TEXTURE_COLUMNS = GPU_VRAM_WIDTH / GPU_RENDER_TEXTURE_BLOCK,
+    RENDER_TEXTURE_ROWS = GPU_VRAM_HEIGHT / GPU_RENDER_TEXTURE_BLOCK,
+    RENDER_TEXTURE_WORDS = GPU_RENDER_TEXTURE_BLOCK * GPU_RENDER_TEXTURE_BLOCK
+};
+
+static const GpuRenderTextures *render_texture_source;
+
+static uint16 gpu_render_texture_word(const GpuRenderTextures *textures, uint32 x, uint32 y)
+{
+    uint32 block = (y / GPU_RENDER_TEXTURE_BLOCK) * RENDER_TEXTURE_COLUMNS + x / GPU_RENDER_TEXTURE_BLOCK;
+    uint32 index = textures->indices[block];
+    if (index)
+    {
+        uint32 word = (y % GPU_RENDER_TEXTURE_BLOCK) * GPU_RENDER_TEXTURE_BLOCK + x % GPU_RENDER_TEXTURE_BLOCK;
+        return textures->words[(index - 1) * RENDER_TEXTURE_WORDS + word];
+    }
+    return VRAM[y * VRAM_W + x];
+}
+
 static uint16 texel_indexed(sint32 u, sint32 v, uint16 tpage, uint16 clut, sint32 *transparent)
 {
     uint32 mode = (tpage >> 7) & 3u;
@@ -1736,18 +1797,17 @@ static uint16 texel_indexed(sint32 u, sint32 v, uint16 tpage, uint16 clut, sint3
     uint32 offset_x = ((texture_window >> 10) & 31u) * 8u, offset_y = ((texture_window >> 15) & 31u) * 8u;
     uint32 x = (((uint32)u & ~mask_x) | (offset_x & mask_x)) & 255u;
     uint32 y = (((uint32)v & ~mask_y) | (offset_y & mask_y)) & 255u;
-    uint16 word, color;
+    uint32 shift = mode < 2u ? 2u - mode : 0u;
+    uint32 word_x = (tx + (x >> shift)) & 1023u, word_y = (ty + y) & 511u;
+    const GpuRenderTextures *textures = render_texture_source;
+    uint16 color = textures ? gpu_render_texture_word(textures, word_x, word_y) : VRAM[word_y * VRAM_W + word_x];
     if (mode < 2u)
     {
-        uint32 shift = mode ? 1u : 2u;
         uint32 bits = mode ? 8u : 4u;
-        uint32 index;
-        word = VRAM[((ty + y) & 511u) * VRAM_W + ((tx + (x >> shift)) & 1023u)];
-        index = (word >> ((x & ((1u << shift) - 1u)) * bits)) & ((1u << bits) - 1u);
-        color = VRAM[cy * VRAM_W + ((cx + index) & 1023u)];
+        uint32 index = (color >> ((x & ((1u << shift) - 1u)) * bits)) & ((1u << bits) - 1u);
+        uint32 palette_x = (cx + index) & 1023u;
+        color = textures ? gpu_render_texture_word(textures, palette_x, cy) : VRAM[cy * VRAM_W + palette_x];
     }
-    else
-        color = VRAM[((ty + y) & 511u) * VRAM_W + ((tx + x) & 1023u)];
     *transparent = color == 0u;
     return color;
 }
@@ -1827,6 +1887,166 @@ static uint32 packet_rgb(uint8 *p, sint32 o)
     return (uint32)p[o] << 16 | (uint32)p[o + 1] << 8 | p[o + 2];
 }
 
+static GpuDrawObserver draw_observer;
+static void *draw_observer_context;
+static const uint32 *draw_observer_first, *draw_observer_end;
+
+static struct
+{
+    uintptr_t base;
+    size_t bytes;
+} draw_observer_ranges[12];
+
+static uint32 draw_observer_range_count;
+static sint32 draw_observer_active;
+static const void *draw_observer_packet;
+static uint32 draw_observer_part;
+static uint32 draw_observer_command_word;
+static sint32 draw_observer_only;
+static sint32 draw_observer_fills;
+static GpuDrawCopyObserver draw_observer_copy;
+static GpuDrawOnlyFilter draw_only_filter;
+static void *draw_only_context;
+static GpuLinkedTagObserver linked_tag_observer;
+static void *linked_tag_context;
+
+void gpu_set_linked_tag_observer(GpuLinkedTagObserver observer, void *context)
+{
+    linked_tag_observer = observer;
+    linked_tag_context = context;
+}
+
+void gpu_set_draw_observer(GpuDrawObserver observer, void *context)
+{
+    draw_observer = observer;
+    draw_observer_context = context;
+    draw_observer_first = draw_observer_end = NULL;
+    draw_observer_range_count = 0;
+    draw_observer_active = observer != NULL;
+    draw_observer_fills = 0;
+    draw_observer_copy = NULL;
+}
+
+void gpu_observe_vram_fills(sint32 enabled)
+{
+    draw_observer_fills = enabled != 0;
+}
+
+void gpu_observe_vram_copies(GpuDrawCopyObserver observer)
+{
+    draw_observer_copy = observer;
+}
+
+void gpu_set_draw_only_filter(GpuDrawOnlyFilter filter, void *context)
+{
+    draw_only_filter = filter;
+    draw_only_context = context;
+}
+
+void gpu_set_draw_observer_packet_range(const void *base, size_t bytes)
+{
+    draw_observer_range_count = 0;
+    gpu_add_draw_observer_packet_range(base, bytes);
+}
+
+void gpu_add_draw_observer_packet_range(const void *base, size_t bytes)
+{
+    if (base && bytes && draw_observer_range_count < sizeof(draw_observer_ranges) / sizeof(*draw_observer_ranges))
+    {
+        uint32 index = draw_observer_range_count++;
+        draw_observer_ranges[index].base = (uintptr_t)base;
+        draw_observer_ranges[index].bytes = bytes;
+    }
+}
+
+void gpu_set_draw_observer_section(const uint32 *first, const uint32 *end)
+{
+    draw_observer_first = first;
+    draw_observer_end = end;
+    draw_observer_active = draw_observer && !first;
+}
+
+const void *gpu_draw_observer_source(uint32 *part)
+{
+    if (part)
+        *part = draw_observer_part;
+    return draw_observer_packet;
+}
+
+uint32 gpu_draw_observer_command_word(void)
+{
+    return draw_observer_command_word;
+}
+
+static void gpu_observe_draw(const RV *vertices, const uint32 *colors, uint32 count, uint16 page, uint16 clut, uint32 flags)
+{
+    GpuDrawPrimitive draw = {0};
+    draw.count = count;
+    draw.flags = flags | (draw_observer_only ? GPU_DRAW_OBSERVE_ONLY : 0);
+    draw.clip[0] = raster_clip_x0 + raster_surface_x;
+    draw.clip[1] = raster_clip_y0 + raster_surface_y;
+    draw.clip[2] = raster_clip_x1 + raster_surface_x;
+    draw.clip[3] = raster_clip_y1 + raster_surface_y;
+    draw.page = page;
+    draw.clut = clut;
+    draw.texture_window = texture_window;
+    draw.mask = (uint8)gpu_port.mask;
+    for (uint32 i = 0; i < count; ++i)
+    {
+        const RV *v = &vertices[i];
+        draw.vertex[i] = (GpuDrawVertex){v->x + raster_surface_x, v->y + raster_surface_y, v->u, v->v, colors[i]};
+    }
+    draw_observer(draw_observer_context, &draw);
+}
+
+static void gpu_observe_line(RV a, RV b, uint32 ca, uint32 cb, uint32 flags)
+{
+    const RV vertices[2] = {a, b};
+    const uint32 colors[2] = {ca, cb};
+    gpu_observe_draw(vertices, colors, 2, active_tpage, 0, flags);
+}
+
+static void gpu_observe_rectangle(sint32 x, sint32 y, sint32 width, sint32 height, sint32 u, sint32 v, uint32 color, uint16 clut, uint32 flags)
+{
+    if (!width || !height)
+        return;
+    const RV vertices[4] = {{x, y, u, v}, {x + width, y, u + width, v}, {x, y + height, u, v + height}, {x + width, y + height, u + width, v + height}};
+    const uint32 colors[4] = {color, color, color, color};
+    gpu_observe_draw(vertices, colors, 4, active_tpage, clut, flags);
+}
+
+static void gpu_observe_fill_rectangle(sint32 x, sint32 y, sint32 width, sint32 height, uint32 rgb)
+{
+    GpuDrawPrimitive draw = {
+        .vertex = {{x, y, 0, 0, rgb}, {x + width, y, 0, 0, rgb}, {x, y + height, 0, 0, rgb}, {x + width, y + height, 0, 0, rgb}},
+        .clip = {x, y, x + width, y + height},
+        .count = 4,
+    };
+
+    draw_observer(draw_observer_context, &draw);
+}
+
+static void gpu_observe_fill(uint32 x, uint32 y, uint32 width, uint32 height, uint16 color, uint32 interlaced, uint32 active_field)
+{
+    uint32 rgb = rgb555(color);
+    uint32 first_width = width < GPU_VRAM_WIDTH - x ? width : GPU_VRAM_WIDTH - x;
+
+    while (height)
+    {
+        uint32 rows = height < GPU_VRAM_HEIGHT - y ? height : GPU_VRAM_HEIGHT - y;
+        if (interlaced)
+            rows = 1;
+        if (!interlaced || (y & 1u) != active_field)
+        {
+            gpu_observe_fill_rectangle(x, y, first_width, rows, rgb);
+            if (width > first_width)
+                gpu_observe_fill_rectangle(0, y, width - first_width, rows, rgb);
+        }
+        height -= rows;
+        y = (y + rows) & (GPU_VRAM_HEIGHT - 1);
+    }
+}
+
 static void scan_swap(ScanVertex *a, ScanVertex *b)
 {
     ScanVertex value = *a;
@@ -1896,6 +2116,10 @@ static void scan_triangle(RV va, RV vb, RV vc, uint16 tp, uint16 cl, uint32 ca, 
         return;
     determinant = (sint64)(vb.x - va.x) * (vc.y - va.y) - (sint64)(vc.x - va.x) * (vb.y - va.y);
     if (!determinant || min_y == max_y)
+        return;
+    if (draw_observer_active)
+        gpu_observe_draw(vertex, colors, 3, tp, cl, (textured ? GPU_DRAW_TEXTURE : 0) | (raw ? GPU_DRAW_RAW : 0) | (semi ? GPU_DRAW_BLEND : 0));
+    if (!raster_enabled())
         return;
     anchor = vb.x <= va.x ? (vc.x <= vb.x ? 2 : 1) : (vc.x < va.x ? 2 : 0);
     for (i = 0; i < 5; ++i)
@@ -2103,7 +2327,9 @@ typedef struct GpuDeferredPolygon
 {
     const void *marker;
     void *source, *packet;
-    size_t source_bytes, source_capacity, packet_capacity, offset;
+    size_t source_bytes, source_capacity, packet_capacity, packet_words, offset;
+    GpuRenderPreparePackets prepare;
+    GpuRenderReleaseSource release;
     uint16 page;
     sint32 seen, resolved, page_effect;
 } GpuDeferredPolygon;
@@ -2115,19 +2341,42 @@ struct GpuRenderList
     uint32 *words;
     size_t count, capacity;
     uint32 generation;
-    sint32 failed, valid;
+    sint32 failed, valid, live_state;
+    sint32 bounded, require_clear;
+    PSX_RECT draw, protected_source;
     GpuDeferredPolygon *slots;
     uint32 slot_count, slot_capacity;
     uintptr_t marker_min, marker_max;
+    GpuRenderTextures textures;
 };
 
 static GpuRenderList *render_list_capture;
 static uint32 render_list_generation = 1;
+static sint32 render_list_preparing;
 
 static void gpu_render_list_invalidate(void)
 {
-    if (render_list_capture)
-        render_list_capture->failed = 1;
+    GpuRenderList *list = render_list_capture;
+    if (!list)
+        return;
+    if (list->live_state)
+    {
+        // finish the skipped prefix before the operation that needs software VRAM
+        render_list_capture = NULL;
+        frame_raster = 1;
+        gpu_vram_access(NULL, NULL);
+        list->valid = 1;
+        if (!gpu_render_list_replay(list))
+            abort();
+        list->valid = 0;
+    }
+    list->failed = 1;
+}
+
+static void gpu_render_list_flush_suspended(void)
+{
+    if (render_list_capture && render_list_capture->live_state)
+        gpu_render_list_invalidate();
 }
 
 GpuRenderList *gpu_render_list_create(void)
@@ -2141,24 +2390,48 @@ void gpu_render_list_free(GpuRenderList *list)
     if (!list)
         return;
     if (render_list_capture == list)
+    {
+        gpu_render_list_invalidate();
         render_list_capture = NULL;
+    }
     free(list->words);
     for (i = 0; i < list->slot_capacity; ++i)
     {
+        if (list->slots[i].release)
+            list->slots[i].release(list->slots[i].source, list->slots[i].source_bytes);
         free(list->slots[i].source);
         free(list->slots[i].packet);
     }
     free(list->slots);
+    free(list->textures.indices);
+    free(list->textures.words);
     free(list);
 }
 
-sint32 gpu_render_list_begin(GpuRenderList *list, const DRAWENV *environment)
+static sint32 gpu_render_list_start(GpuRenderList *list, const DRAWENV *environment)
 {
-    if (!list || !environment || render_list_capture || linked_submit || raster_surface_x || raster_surface_y)
+    if (!list || render_list_capture || render_list_preparing || linked_submit || raster_surface_x || raster_surface_y)
         return 0;
-    list->environment = *environment;
+    list->live_state = environment == NULL;
+    list->bounded = 0;
+    list->require_clear = 0;
+    if (environment)
+        list->environment = *environment;
     gpu_export_raster(&list->initial);
     list->count = 0;
+    if (list->textures.count)
+        memset(list->textures.indices, 0, RENDER_TEXTURE_COLUMNS * RENDER_TEXTURE_ROWS * sizeof(uint16));
+    list->textures.count = 0;
+    for (uint32 i = 0; i < list->slot_count; ++i)
+    {
+        GpuDeferredPolygon *slot = &list->slots[i];
+
+        if (slot->release)
+            slot->release(slot->source, slot->source_bytes);
+        slot->prepare = NULL;
+        slot->release = NULL;
+        slot->packet_words = 0;
+    }
     list->slot_count = 0;
     list->marker_min = list->marker_max = 0;
     list->generation = render_list_generation;
@@ -2167,22 +2440,79 @@ sint32 gpu_render_list_begin(GpuRenderList *list, const DRAWENV *environment)
     return 1;
 }
 
+sint32 gpu_render_list_begin(GpuRenderList *list, const DRAWENV *environment)
+{
+    return environment && gpu_render_list_start(list, environment);
+}
+
+sint32 gpu_render_list_suspend(GpuRenderList *list)
+{
+    if (!frame_raster || transfer_observer || !gpu_render_list_start(list, NULL))
+        return 0;
+    frame_raster = 0;
+    return 1;
+}
+
+sint32 gpu_render_list_suspend_bounded(GpuRenderList *list, const PSX_RECT *draw, const PSX_RECT *protected_source, sint32 require_clear)
+{
+    if (!draw || !protected_source || !gpu_render_list_suspend(list))
+        return 0;
+    list->bounded = 1;
+    list->require_clear = require_clear;
+    list->draw = *draw;
+    list->protected_source = *protected_source;
+    return 1;
+}
+
 sint32 gpu_render_list_end(GpuRenderList *list)
 {
     if (!list || render_list_capture != list)
         return 0;
     render_list_capture = NULL;
-    list->valid = !list->failed;
+    if (list->live_state)
+        frame_raster = 1;
+    list->valid = !list->failed && !list->require_clear;
     return list->valid;
 }
 
-static sint32 gpu_render_list_defer(GpuRenderList *list, const void *marker, uint16 page, sint32 page_effect, const void *source, size_t bytes)
+sint32 gpu_render_list_preserve_texture(GpuRenderList *list, uint32 x, uint32 y)
+{
+    uint32 block;
+    GpuRenderTextures *textures;
+    if (!list || !list->valid || list->generation != render_list_generation || x >= GPU_VRAM_WIDTH || y >= GPU_VRAM_HEIGHT || x % GPU_RENDER_TEXTURE_BLOCK || y % GPU_RENDER_TEXTURE_BLOCK)
+        return 0;
+    textures = &list->textures;
+    if (!textures->indices)
+    {
+        textures->indices = calloc(RENDER_TEXTURE_COLUMNS * RENDER_TEXTURE_ROWS, sizeof(uint16));
+        if (!textures->indices)
+            return 0;
+    }
+    block = (y / GPU_RENDER_TEXTURE_BLOCK) * RENDER_TEXTURE_COLUMNS + x / GPU_RENDER_TEXTURE_BLOCK;
+    if (textures->indices[block])
+        return 1;
+    if (textures->count == textures->capacity)
+    {
+        uint32 capacity = textures->capacity ? textures->capacity * 2 : 4;
+        uint16 *words = realloc(textures->words, capacity * RENDER_TEXTURE_WORDS * sizeof(uint16));
+        if (!words)
+            return 0;
+        textures->words = words;
+        textures->capacity = capacity;
+    }
+    for (uint32 row = 0; row < GPU_RENDER_TEXTURE_BLOCK; ++row)
+        memcpy(textures->words + textures->count * RENDER_TEXTURE_WORDS + row * GPU_RENDER_TEXTURE_BLOCK, VRAM + (y + row) * GPU_VRAM_WIDTH + x, GPU_RENDER_TEXTURE_BLOCK * sizeof(uint16));
+    textures->indices[block] = (uint16)++textures->count;
+    return 1;
+}
+
+static sint32 gpu_render_list_defer(GpuRenderList *list, const void *marker, uint16 page, sint32 page_effect, const void *source, size_t bytes, GpuRenderPreparePackets prepare, GpuRenderReleaseSource release)
 {
     uint32 wire_word_14;
     uint32 i, link;
     GpuDeferredPolygon *slot;
     void *grown;
-    if (!list || render_list_capture != list || frame_raster || list->slot_count >= 0x1000000u || !marker || !source || !bytes || !gpu_packet_range_address(marker, &link) || (link & 3u) || ((memcpy(&wire_word_14, marker, sizeof(wire_word_14)), wire_word_14) >> 24))
+    if (!list || render_list_capture != list || frame_raster || (list->live_state && !prepare) || list->bounded || list->slot_count >= 0x1000000u || !marker || !source || !bytes || !gpu_packet_range_address(marker, &link) || (link & 3u) || ((memcpy(&wire_word_14, marker, sizeof(wire_word_14)), wire_word_14) >> 24))
         return 0;
     for (i = 0; i < list->slot_count; ++i)
         if (list->slots[i].marker == marker)
@@ -2212,6 +2542,9 @@ static sint32 gpu_render_list_defer(GpuRenderList *list, const void *marker, uin
     slot->page = page;
     slot->page_effect = page_effect;
     slot->seen = slot->resolved = 0;
+    slot->prepare = prepare;
+    slot->release = release;
+    slot->packet_words = 0;
     if (!list->slot_count || (uintptr_t)marker < list->marker_min)
         list->marker_min = (uintptr_t)marker;
     if (!list->slot_count || (uintptr_t)marker > list->marker_max)
@@ -2222,12 +2555,75 @@ static sint32 gpu_render_list_defer(GpuRenderList *list, const void *marker, uin
 
 sint32 gpu_render_list_defer_polygon(GpuRenderList *list, const void *marker, uint16 page, const void *source, size_t bytes)
 {
-    return gpu_render_list_defer(list, marker, page, 1, source, bytes);
+    return gpu_render_list_defer(list, marker, page, 1, source, bytes, NULL, NULL);
 }
 
 sint32 gpu_render_list_defer_draw(GpuRenderList *list, const void *marker, const void *source, size_t bytes)
 {
-    return gpu_render_list_defer(list, marker, 0, 0, source, bytes);
+    return gpu_render_list_defer(list, marker, 0, 0, source, bytes, NULL, NULL);
+}
+
+sint32 gpu_render_list_defer_packets(GpuRenderList *list, const void *marker, uint16 page, sint32 page_effect, const void *source, size_t bytes, GpuRenderPreparePackets prepare, GpuRenderReleaseSource release)
+{
+    if (!prepare || !release || (page_effect != 0 && page_effect != 1))
+        return 0;
+    return gpu_render_list_defer(list, marker, page, page_effect, source, bytes, prepare, release);
+}
+
+static sint32 gpu_render_list_prepare_packets(GpuDeferredPolygon *slot)
+{
+    const uint32 *packets = NULL;
+    size_t words = 0;
+
+    if (!slot->prepare)
+        return 0;
+    render_list_preparing = 1;
+    sint32 prepared = slot->prepare(slot->source, slot->source_bytes, &packets, &words);
+    render_list_preparing = 0;
+    if (!prepared || (words && !packets) || words > SIZE_MAX / sizeof(uint32))
+        return 0;
+    for (size_t cursor = 0; cursor < words;)
+    {
+        uint32 length = packets[cursor] >> 24;
+        uint32 code, expected;
+
+        if (!length || (size_t)length >= words - cursor)
+            return 0;
+        code = packets[cursor + 1] >> 24;
+        if (code <= 1 || (code >= 0xe1 && code <= 0xe6))
+            expected = 1;
+        else if ((code & 0xe0) == 0x20)
+        {
+            uint32 vertices = code & 8 ? 4 : 3;
+
+            expected = 1 + vertices * ((code & 4) ? 2 : 1) + ((code & 16) ? vertices - 1 : 0);
+        }
+        else if ((code & 0xe0) == 0x60)
+            expected = 2 + ((code & 4) ? 1 : 0) + ((code & 0x18) ? 0 : 1);
+        else if ((code & 0xec) == 0x40)
+            expected = code & 16 ? 4 : 3;
+        else
+            return 0;
+        if (length != expected)
+            return 0;
+        cursor += (size_t)length + 1;
+    }
+    size_t bytes = words * sizeof(uint32);
+
+    if (bytes > slot->packet_capacity)
+    {
+        void *grown = realloc(slot->packet, bytes);
+
+        if (!grown)
+            return 0;
+        slot->packet = grown;
+        slot->packet_capacity = bytes;
+    }
+    if (bytes)
+        memcpy(slot->packet, packets, bytes);
+    slot->packet_words = words;
+    slot->resolved = 1;
+    return 1;
 }
 
 uint32 gpu_render_list_deferred_count(const GpuRenderList *list)
@@ -2253,7 +2649,7 @@ static sint32 gpu_render_list_resolve(GpuRenderList *list, uint32 index, const v
         return 0;
     slot = &list->slots[index];
     code = packet[1] >> 24;
-    if (!slot->seen || slot->resolved || slot->page_effect != page_effect)
+    if (!slot->seen || slot->resolved || slot->prepare || slot->page_effect != page_effect)
         return 0;
     if (page_effect)
     {
@@ -2290,6 +2686,7 @@ static sint32 gpu_render_list_resolve(GpuRenderList *list, uint32 index, const v
         slot->packet_capacity = bytes;
     }
     memcpy(slot->packet, packet, bytes);
+    slot->packet_words = bytes / sizeof(uint32);
     slot->resolved = 1;
     return 1;
 }
@@ -2304,6 +2701,46 @@ sint32 gpu_render_list_resolve_draw(GpuRenderList *list, uint32 index, const voi
     return gpu_render_list_resolve(list, index, packet, bytes, 0);
 }
 
+static sint32 gpu_render_source_overlaps(const PSX_RECT *area, sint32 x, sint32 y, sint32 w, sint32 h)
+{
+    return y < area->y + area->h && y + h > area->y && ((x < area->x + area->w && x + w > area->x) || (x + w > VRAM_W && x + w - VRAM_W > area->x));
+}
+
+static sint32 gpu_render_list_in_bounds(const GpuRenderList *list, const uint32 *packet, uint32 command)
+{
+    if (command < 0x20 || command >= 0x80)
+        return 1;
+    const PSX_RECT *draw = &list->draw;
+    if (raster_clip_x0 < draw->x || raster_clip_y0 < draw->y || raster_clip_x1 > draw->x + draw->w || raster_clip_y1 > draw->y + draw->h)
+        return 0;
+    if (!(command & 4u) || (command >= 0x40 && command < 0x60))
+        return 1;
+    const uint8 *bytes = (const uint8 *)packet;
+    uint16 page = command < 0x40 ? (uint16)read_s16_le_at(bytes, command & 16u ? 26 : 22) : active_tpage;
+    uint16 clut = (uint16)read_s16_le_at(bytes, 14);
+    uint32 depth = (page >> 7) & 3u;
+    const PSX_RECT *source = &list->protected_source;
+    if (gpu_render_source_overlaps(source, (page & 15u) * 64, (page & 16u) * 16, 64 << (depth > 2 ? 2 : depth), 256))
+        return 0;
+    return depth >= 2 || !gpu_render_source_overlaps(source, (clut & 63u) * 16, (clut >> 6) & 511u, depth ? 256 : 16, 1);
+}
+
+static sint32 gpu_render_list_starts_with_clear(GpuRenderList *list, const uint32 *packet, uint32 command)
+{
+    if (!list->require_clear || command < 0x20 || command >= 0x80)
+        return 1;
+    if (command != 0x60 || (gpu_port.mask & 2u))
+        return 0;
+    const PSX_RECT *draw = &list->draw;
+    sint32 x = gpu_rectangle_coordinate((uint16)packet[2], raster_offset_x, raster_surface_x);
+    sint32 y = gpu_rectangle_coordinate((uint16)(packet[2] >> 16), raster_offset_y, raster_surface_y);
+    sint32 width = packet[3] & 0x3ffu, height = (packet[3] >> 16) & 0x1ffu;
+    if (raster_clip_x0 != draw->x || raster_clip_y0 != draw->y || raster_clip_x1 != draw->x + draw->w || raster_clip_y1 != draw->y + draw->h || x > draw->x || y > draw->y || x + width < draw->x + draw->w || y + height < draw->y + draw->h)
+        return 0;
+    list->require_clear = 0;
+    return 1;
+}
+
 static void gpu_render_list_record(const uint32 *packet)
 {
     GpuRenderList *list = render_list_capture;
@@ -2314,15 +2751,15 @@ static void gpu_render_list_record(const uint32 *packet)
         return;
     command = packet[1] >> 24;
     /* Pixel transfers and framebuffer feedback require their original owner */
-    if (!(command <= 1 || (command >= 0x20 && command < 0x80) || (command >= 0xe1 && command <= 0xe6)))
+    if (!(command <= 1 || (command >= 0x20 && command < 0x80) || (command >= 0xe1 && command <= 0xe6)) || (list->bounded && (!gpu_render_list_in_bounds(list, packet, command) || !gpu_render_list_starts_with_clear(list, packet, command))))
     {
-        list->failed = 1;
+        gpu_render_list_invalidate();
         return;
     }
     words = (packet[0] >> 24) + 1;
     if (list->count > SIZE_MAX / sizeof(*grown) - words)
     {
-        list->failed = 1;
+        gpu_render_list_invalidate();
         return;
     }
     required = list->count + words;
@@ -2333,7 +2770,7 @@ static void gpu_render_list_record(const uint32 *packet)
             capacity *= 2;
         if (capacity < required || !(grown = realloc(list->words, capacity * sizeof(*grown))))
         {
-            list->failed = 1;
+            gpu_render_list_invalidate();
             return;
         }
         list->words = grown;
@@ -2429,6 +2866,7 @@ static void draw_prim(void *raw)
         }
         packet[0] = length << 24;
         memcpy(packet + 1u, words + cursor, length * sizeof(uint32));
+        draw_observer_command_word = cursor;
         gpu_draw_command(packet);
         cursor += length;
         remaining -= length;
@@ -2441,6 +2879,7 @@ static void gpu_draw_command(void *raw)
     sint32 code = p[7] & 0xfc;
     uint32 *w = (uint32 *)p;
     uint32 ca, cb, cc, cd;
+    draw_observer_part = 0;
     gpu_render_list_record(w);
     /* Direct VRAM sampling has no texture cache to invalidate */
     if (p[7] == 0x01u)
@@ -2460,6 +2899,8 @@ static void gpu_draw_command(void *raw)
         return;
     if (p[7] == 2)
     {
+        if (draw_observer_active && !draw_observer_fills)
+            draw_observer(draw_observer_context, NULL);
         XportDeviceOperation operation = {0};
         uint32 x = w[2] & 0x3f0;
         uint32 y = (w[2] >> 16) & 511;
@@ -2469,9 +2910,13 @@ static void gpu_draw_command(void *raw)
         uint32 row, column, interlaced, active_field;
         if (!width || !height)
             return;
+        PSX_RECT write = {(sint16)x, (sint16)y, (sint16)width, (sint16)height};
+        gpu_vram_access(NULL, &write);
         gpu_scanout_poll();
         interlaced = (native_scanout.mode & 0x24) == 0x24 && !(active_draw_flags & 0x400);
         active_field = (native_scanout.disp_y + native_scanout.disp_field) & 1;
+        if (draw_observer_active && draw_observer_fills)
+            gpu_observe_fill(x, y, width, height, color, interlaced, active_field);
         if (xport_device_trace_enabled())
         {
             xport_device_trace_begin(&operation, 0, XPORT_DEVICE_GPU, XPORT_DEVICE_VRAM_FILL, XPORT_DEVICE_DIRECTION_INTERNAL, 2, 2);
@@ -2496,6 +2941,8 @@ static void gpu_draw_command(void *raw)
     }
     if ((p[7] & 0xe0) == 0xa0)
     {
+        if (draw_observer_active)
+            draw_observer(draw_observer_context, NULL);
         PSX_RECT rectangle;
         rectangle.x = (sint16)(w[2] & 1023);
         rectangle.y = (sint16)((w[2] >> 16) & 511);
@@ -2516,6 +2963,13 @@ static void gpu_draw_command(void *raw)
         source.y = (sint16)((w[2] >> 16) & 0x1ffu);
         source.w = (sint16)(((w[4] - 1u) & 0x3ffu) + 1u);
         source.h = (sint16)((((w[4] >> 16) - 1u) & 0x1ffu) + 1u);
+        if (draw_observer_active)
+        {
+            if (draw_observer_copy)
+                draw_observer_copy(draw_observer_context, &source, destination_x, destination_y);
+            else
+                draw_observer(draw_observer_context, NULL);
+        }
         gpu_vram_copy(&source, destination_x, destination_y, &operation);
         return;
     }
@@ -2549,7 +3003,9 @@ static void gpu_draw_command(void *raw)
         /* Polygon texture attributes also select the page for following sprites */
         gpu_set_polygon_tpage(mode);
     }
-    if (!raster_enabled())
+    if (frame_raster)
+        gpu_vram_access(NULL, NULL);
+    if (!raster_enabled() && !draw_observer_active)
         return;
     ca = packet_rgb(p, 4);
     // Flat lines and polylines share clipping, draw offset and blending
@@ -2567,6 +3023,10 @@ static void gpu_draw_command(void *raw)
             sint32 sx = a.x < b.x ? 1 : -1, sy = a.y < b.y ? 1 : -1;
             sint32 err = dx + dy, e;
             if (dx >= 1024 || dy <= -512)
+                continue;
+            if (draw_observer_active)
+                gpu_observe_line(a, b, ca, ca, p[7] & GPU_DRAW_BLEND);
+            if (!raster_enabled())
                 continue;
             for (;;)
             {
@@ -2613,6 +3073,16 @@ static void gpu_draw_command(void *raw)
             if (dx >= 1024 || dy <= -512)
             {
                 joined = 0u;
+                continue;
+            }
+            if (draw_observer_active)
+            {
+                draw_observer_part = (index - 2u) / 2u;
+                gpu_observe_line(a, b, ca, cb, (p[7] & GPU_DRAW_BLEND) | (joined ? GPU_DRAW_JOINED : 0));
+            }
+            if (!raster_enabled())
+            {
+                joined = 1;
                 continue;
             }
             for (;;)
@@ -2662,6 +3132,7 @@ static void gpu_draw_command(void *raw)
     {
         RV a = rv(p, 8, 0), b = rv(p, 12, 0), c = rv(p, 16, 0), d = rv(p, 20, 0);
         colored_triangle(a, b, c, ca, ca, ca, (p[7] & 2) != 0, 0);
+        draw_observer_part = 1;
         colored_triangle(b, c, d, ca, ca, ca, (p[7] & 2) != 0, 0);
         return;
     }
@@ -2680,6 +3151,7 @@ static void gpu_draw_command(void *raw)
         cc = packet_rgb(p, 20);
         cd = packet_rgb(p, 28);
         colored_triangle(a, b, c, ca, cb, cc, (p[7] & 2) != 0, 1);
+        draw_observer_part = 1;
         colored_triangle(b, c, d, cb, cc, cd, (p[7] & 2) != 0, 1);
         return;
     }
@@ -2694,6 +3166,7 @@ static void gpu_draw_command(void *raw)
         RV a = rv(p, 8, 12), b = rv(p, 16, 20), c = rv(p, 24, 28), d = rv(p, 32, 36);
         uint16 tp = *(uint16 *)(p + 22), cl = *(uint16 *)(p + 14);
         textured_triangle(a, b, c, tp, cl, ca, ca, ca, p[7] & 1, (p[7] & 2) != 0);
+        draw_observer_part = 1;
         textured_triangle(b, c, d, tp, cl, ca, ca, ca, p[7] & 1, (p[7] & 2) != 0);
         return;
     }
@@ -2714,12 +3187,17 @@ static void gpu_draw_command(void *raw)
         cc = packet_rgb(p, 28);
         cd = packet_rgb(p, 40);
         textured_triangle(a, b, c, tp, cl, ca, cb, cc, p[7] & 1, (p[7] & 2) != 0);
+        draw_observer_part = 1;
         textured_triangle(b, c, d, tp, cl, cb, cc, cd, p[7] & 1, (p[7] & 2) != 0);
         return;
     }
     if (code == 0x64 || code == 0x6c || code == 0x74 || code == 0x7c)
     {
         sint32 x, y, x0 = gpu_rectangle_coordinate((uint16)read_s16_le_at(p, 8), raster_offset_x, raster_surface_x), y0 = gpu_rectangle_coordinate((uint16)read_s16_le_at(p, 10), raster_offset_y, raster_surface_y), ww = code == 0x64 ? (sint32)((uint16)read_s16_le_at(p, 16) & 0x3ffu) : (code == 0x6c ? 1 : code == 0x74 ? 8 : 16), hh = code == 0x64 ? (sint32)((uint16)read_s16_le_at(p, 18) & 0x1ffu) : (code == 0x6c ? 1 : code == 0x74 ? 8 : 16);
+        if (draw_observer_active)
+            gpu_observe_rectangle(x0, y0, ww, hh, p[12], p[13], ca, (uint16)read_s16_le_at(p, 14), GPU_DRAW_TEXTURE | (p[7] & (GPU_DRAW_RAW | GPU_DRAW_BLEND)));
+        if (!raster_enabled())
+            return;
         for (y = 0; y < hh; y++)
             for (x = 0; x < ww; x++)
             {
@@ -2738,6 +3216,10 @@ static void gpu_draw_command(void *raw)
     if (code == 0x60 || code == 0x68 || code == 0x70 || code == 0x78)
     {
         sint32 x, y, x0 = gpu_rectangle_coordinate((uint16)read_s16_le_at(p, 8), raster_offset_x, raster_surface_x), y0 = gpu_rectangle_coordinate((uint16)read_s16_le_at(p, 10), raster_offset_y, raster_surface_y), ww = code == 0x60 ? (sint32)((uint16)read_s16_le_at(p, 12) & 0x3ffu) : (code == 0x68 ? 1 : code == 0x70 ? 8 : 16), hh = code == 0x60 ? (sint32)((uint16)read_s16_le_at(p, 14) & 0x1ffu) : (code == 0x68 ? 1 : code == 0x70 ? 8 : 16);
+        if (draw_observer_active)
+            gpu_observe_rectangle(x0, y0, ww, hh, 0, 0, ca, 0, p[7] & GPU_DRAW_BLEND);
+        if (!raster_enabled())
+            return;
         for (y = 0; y < hh; y++)
             for (x = 0; x < ww; x++)
             {
@@ -2750,6 +3232,8 @@ static void gpu_draw_command(void *raw)
             }
         return;
     }
+    if (draw_observer_active)
+        draw_observer(draw_observer_context, NULL);
 #if !defined(NDEBUG)
     {
         static uint8 reported[256];
@@ -2953,6 +3437,8 @@ sint32 gpu_port_read(uint32 offset, uint32 *value)
     {
         if (gpu_port.transfer == 2)
         {
+            gpu_render_list_flush_suspended();
+            gpu_vram_access(NULL, NULL);
             gpu_port.latch = 0;
             for (index = 0; index < 2; ++index)
             {
@@ -2985,6 +3471,7 @@ sint32 gpu_port_read(uint32 offset, uint32 *value)
 sint32 gpu_port_write(uint32 offset, uint32 value)
 {
     gpu_render_list_invalidate();
+    gpu_vram_access(NULL, NULL);
     if (offset == 0)
         return gpu_port_gp0(value);
     if (offset == 4)
@@ -3165,6 +3652,8 @@ uint32 _getctl(uint32 command)
 
 sint32 GetGraphType(void)
 {
+    if (psyq_bound && psyq_binding.native_graph_type)
+        return (sint32)(uint8)*psyq_binding.native_graph_type;
     // Native rasterizer models the standard PS1 GPU
     if (xport_gpu_graph_type_address == 0u)
         return 0;
@@ -3234,7 +3723,7 @@ void SetDispMask(sint32 enabled)
     if (psyq_bound)
     {
         if (!enabled)
-            memset(psx_addr(psyq_binding.display_cache, 20u), 0xff, 20u);
+            memset(psyq_binding.native_state ? (void *)&psyq_binding.native_state->display_cache : psx_addr(psyq_binding.display_cache, 20u), 0xff, 20u);
         gpu_psyq_gp1(enabled ? 0x03000000u : 0x03000001u);
     }
     else
@@ -3259,8 +3748,7 @@ static void gpu_draw_env_native(const DRAWENV *environment, sint32 surface_x, si
 {
     const uint8 *e = (const uint8 *)environment;
     sint32 x, y;
-    if (render_list_capture)
-        render_list_capture->failed = 1;
+    gpu_render_list_invalidate();
     raster_surface_x = surface_x;
     raster_surface_y = surface_y;
     raster_clip_x0 = read_s16_le_at(e, 0) - surface_x;
@@ -3275,6 +3763,8 @@ static void gpu_draw_env_native(const DRAWENV *environment, sint32 surface_x, si
     texture_window = (((uint32)(-read_s16_le_at(e, 16)) & 255u) >> 3) | ((((uint32)(-read_s16_le_at(e, 18)) & 255u) >> 3) << 5) | ((uint32)(e[12] >> 3) << 10) | ((uint32)(e[14] >> 3) << 15);
     if (e[24] && raster_enabled())
     {
+        const PSX_RECT write = environment->clip;
+        gpu_vram_access(gpu_port.mask & 2u ? &write : NULL, &write);
         uint32 color = (uint32)e[25] << 16 | (uint32)e[26] << 8 | e[27];
         for (y = raster_clip_y0; y < raster_clip_y1; y++)
             for (x = raster_clip_x0; x < raster_clip_x1; x++)
@@ -3286,19 +3776,29 @@ sint32 gpu_render_list_replay(const GpuRenderList *list)
 {
     uint16 page = active_tpage, flags = active_draw_flags;
     uint32 window = texture_window, mask = gpu_port.mask;
-    sint32 raster = frame_raster;
+    sint32 raster = frame_raster, observer_active = draw_observer_active;
+    uint32 observer_part = draw_observer_part;
     sint32 saved[8] = {raster_clip_x0, raster_clip_y0, raster_clip_x1, raster_clip_y1, raster_offset_x, raster_offset_y, raster_surface_x, raster_surface_y};
     size_t cursor;
     uint32 i;
-    if (!list || !list->valid || list->generation != render_list_generation || render_list_capture)
+    if (!list || !list->valid || list->generation != render_list_generation || render_list_capture || render_list_replaying || render_list_preparing)
         return 0;
     for (i = 0; i < list->slot_count; ++i)
-        if (list->slots[i].seen && !list->slots[i].resolved)
+        if (list->slots[i].seen && !list->slots[i].resolved && !gpu_render_list_prepare_packets(&list->slots[i]))
             return 0;
+    render_list_replaying = 1;
+    render_texture_source = list->textures.count ? &list->textures : NULL;
     frame_raster = 1;
+    if (list->live_state)
+        draw_observer_active = 0;
     gpu_vram_invalidate();
-    gpu_port.mask = (list->initial.draw_flags >> 11) & 3;
-    gpu_draw_env_native(&list->environment, 0, 0);
+    if (list->live_state)
+        gpu_apply_raster(&list->initial);
+    else
+    {
+        gpu_port.mask = (list->initial.draw_flags >> 11) & 3;
+        gpu_draw_env_native(&list->environment, 0, 0);
+    }
     for (cursor = 0; cursor < list->count; cursor += (list->words[cursor] >> 24) + 1)
     {
         if (list->words[cursor] >> 24)
@@ -3308,7 +3808,13 @@ sint32 gpu_render_list_replay(const GpuRenderList *list)
             uint32 slot = list->words[cursor];
             if (slot >= list->slot_count || list->slots[slot].offset != cursor)
                 abort();
-            gpu_draw_command(list->slots[slot].packet);
+            const GpuDeferredPolygon *deferred = &list->slots[slot];
+            uint32 *packets = deferred->packet;
+
+            for (size_t packet = 0; packet < deferred->packet_words; packet += (packets[packet] >> 24) + 1)
+                gpu_draw_command(packets + packet);
+            if (deferred->prepare && deferred->page_effect)
+                gpu_set_polygon_tpage(deferred->page);
         }
     }
     active_tpage = page;
@@ -3323,7 +3829,11 @@ sint32 gpu_render_list_replay(const GpuRenderList *list)
     raster_offset_y = saved[5];
     raster_surface_x = saved[6];
     raster_surface_y = saved[7];
+    draw_observer_active = observer_active;
+    draw_observer_part = observer_part;
     frame_raster = raster;
+    render_texture_source = NULL;
+    render_list_replaying = 0;
     return 1;
 }
 
@@ -3347,9 +3857,19 @@ static uint32 gpu_env_clip(uint32 command, sint32 x, sint32 y, uint32 wide)
     return command | ((uint32)x & mask) | (((uint32)y & mask) << shift);
 }
 
+static void gpu_observe_prim_port(const uint32 *words, uint32 count)
+{
+    uint32 index, command = 0x04000000;
+    if (!transfer_observer)
+        return;
+    transfer_observer(transfer_observer_context, 1, 4, &command, 1);
+    for (index = 1; index <= count; ++index)
+        transfer_observer(transfer_observer_context, 0, 0, words + index, 1);
+}
+
 /* 700A0 packet writes and 6F828 cache copy, audited from actual MIPS.
  * DMA/interrupt queue bookkeeping remains a separate host SDK adaptation. */
-static void gpu_put_draw_env_native(DRAWENV *environment, sint32 surface_x, sint32 surface_y)
+static void gpu_put_draw_env_native(DRAWENV *environment, sint32 surface_x, sint32 surface_y, sint32 native_observation)
 {
     uint8 *e = (uint8 *)environment;
     uint8 *packet = e + 28;
@@ -3396,16 +3916,21 @@ static void gpu_put_draw_env_native(DRAWENV *environment, sint32 surface_x, sint
     }
     else if (transfer_observer)
     {
-        uint32 address = 0;
-        const uint32 *words = (const uint32 *)packet;
-        sint32 native = !gpu_guest_address(words, &address);
-        gpu_observe_dma_direction();
-        gpu_observe_ot(address, words, native);
+        if (native_observation)
+            gpu_observe_prim_port((const uint32 *)packet, count);
+        else
+        {
+            uint32 address = 0;
+            const uint32 *words = (const uint32 *)packet;
+            sint32 native = !gpu_guest_address(words, &address);
+            gpu_observe_dma_direction();
+            gpu_observe_ot(address, words, native);
+        }
     }
     if (!linked_submit)
         gpu_draw_env_native(environment, surface_x, surface_y);
     if (psyq_bound)
-        memcpy(psx_addr(psyq_binding.draw_cache, 92u), environment, 92u);
+        memcpy(psyq_binding.native_state ? (void *)&psyq_binding.native_state->draw_cache : psx_addr(psyq_binding.draw_cache, 92u), environment, 92u);
     else
     {
         memcpy(&native_draw_cache, environment, sizeof(native_draw_cache));
@@ -3415,7 +3940,7 @@ static void gpu_put_draw_env_native(DRAWENV *environment, sint32 surface_x, sint
 
 void gpu_put_draw_env(uint32 env, sint32 surface_x, sint32 surface_y)
 {
-    gpu_put_draw_env_native((DRAWENV *)psx_addr(env, sizeof(DRAWENV)), surface_x, surface_y);
+    gpu_put_draw_env_native((DRAWENV *)psx_addr(env, sizeof(DRAWENV)), surface_x, surface_y, 0);
 }
 
 void gpu_packet(void *packet)
@@ -3445,7 +3970,7 @@ void DrawPrim(void *primitive)
     uint32 count = 0;
     if (transfer_observer)
     {
-        uint32 address, index, command = 0x04000000u;
+        uint32 address;
         const uint32 *words = (const uint32 *)primitive;
         if (!gpu_guest_address(primitive, &address) || (address & 3u) || address > PSX_DRAM_SIZE - 4u)
         {
@@ -3459,15 +3984,28 @@ void DrawPrim(void *primitive)
             return;
         }
         DrawSync(0);
-        transfer_observer(transfer_observer_context, 1u, 4u, &command, 1u);
-        for (index = 1; index <= count; ++index)
-            transfer_observer(transfer_observer_context, 0u, 0u, words + index, 1u);
+        gpu_observe_prim_port(words, count);
         if (!count)
             return;
     }
     else
         DrawSync(0);
     draw_prim(primitive);
+}
+
+void DrawPrimNative(void *primitive, size_t bytes)
+{
+    const uint32 *words = (const uint32 *)primitive;
+    uint32 count;
+    if (!primitive || ((uintptr)primitive & 3) || bytes < sizeof(uint32))
+        abort();
+    count = words[0] >> 24;
+    if (count > (bytes - sizeof(uint32)) / sizeof(uint32))
+        abort();
+    DrawSync(0);
+    gpu_observe_prim_port(words, count);
+    if (count)
+        draw_prim(primitive);
 }
 
 /* Host DMA adapter: consume PSX address tags, never native pointer tags. */
@@ -3479,6 +4017,30 @@ static sint32 gpu_draw_linked_dma(uint32 *ot)
     gpu_draw_linked_dma_body(ot, &cursor);
     native_linked_cursor = cursor.previous;
     return !cursor.paused;
+}
+
+static void gpu_draw_linked_packet(uint32 *packet, sint32 native)
+{
+    if (native && draw_only_filter && (packet[1] >> 29) == 1 && draw_only_filter(draw_only_context, packet))
+    {
+        if (draw_observer_active)
+        {
+            GpuRenderList *capture = render_list_capture;
+            sint32 raster = frame_raster;
+            uint16 page = active_tpage;
+
+            render_list_capture = NULL;
+            frame_raster = 0;
+            draw_observer_only = 1;
+            draw_prim(packet);
+            draw_observer_only = 0;
+            active_tpage = page;
+            frame_raster = raster;
+            render_list_capture = capture;
+        }
+        return;
+    }
+    draw_prim(packet);
 }
 
 static void gpu_draw_linked_dma_body(uint32 *ot, GpuNativeLinkedCursor *cursor)
@@ -3572,8 +4134,17 @@ static void gpu_draw_linked_dma_body(uint32 *ot, GpuNativeLinkedCursor *cursor)
         if (registered_bytes && registered_bytes < sizeof(*packet))
             return;
         tag = *packet;
+        if (draw_observer_first && draw_observer)
+        {
+            if (packet == draw_observer_first)
+                draw_observer_active = 1;
+            if (packet == draw_observer_end)
+                draw_observer_active = 0;
+        }
         if (registered_bytes && registered_bytes < 4u + 4u * (tag >> 24))
             return;
+        if (packet_native && linked_tag_observer)
+            linked_tag_observer(linked_tag_context, packet);
 #if !defined(NDEBUG)
     #ifndef NDEBUG
         if ((tag & 0x00ffffffu) == 0u)
@@ -3624,7 +4195,25 @@ static void gpu_draw_linked_dma_body(uint32 *ot, GpuNativeLinkedCursor *cursor)
             gpu_debug_packet_tag = tag;
 #endif
             cursor->drawing = 1;
-            draw_prim(packet_native ? packet : psx_addr(address, 4u + 4u * (tag >> 24)));
+            if (draw_observer)
+            {
+                const void *previous = draw_observer_packet;
+                sint32 active = draw_observer_active;
+
+                draw_observer_packet = packet_native ? packet : NULL;
+                if (packet_native && !draw_observer_active)
+                    for (uint32 range = 0; range < draw_observer_range_count; ++range)
+                        if ((uintptr_t)packet - draw_observer_ranges[range].base < draw_observer_ranges[range].bytes)
+                        {
+                            draw_observer_active = 1;
+                            break;
+                        }
+                gpu_draw_linked_packet(packet_native ? packet : psx_addr(address, 4u + 4u * (tag >> 24)), packet_native);
+                draw_observer_packet = previous;
+                draw_observer_active = active;
+            }
+            else
+                gpu_draw_linked_packet(packet_native ? packet : psx_addr(address, 4u + 4u * (tag >> 24)), packet_native);
             cursor->drawing = 0;
         }
         head = tag;
@@ -3779,7 +4368,7 @@ sint32 gpu_dma_linked_slice(GpuLinkedDmaState *state, uint32 budget, GpuDmaReque
     }
 }
 
-static void gpu_convert_display(void)
+static void gpu_convert_display(uint32 *pixels)
 {
     sint32 x;
     sint32 y;
@@ -3803,8 +4392,19 @@ static void gpu_convert_display(void)
                 else
                     pixel = rgb555(VRAM[(display_y + source_y) * VRAM_W + display_x + source_x]);
             }
-            present_pixels[y * display_width + x] = pixel;
+            pixels[y * display_width + x] = pixel;
         }
+}
+
+sint32 gpu_read_display(uint32 *pixels, size_t capacity, sint32 *width, sint32 *height)
+{
+    if (!raster_enabled() || (display_state & 2u) || capacity < (size_t)display_width * display_height)
+        return 0;
+    gpu_vram_access(NULL, NULL);
+    gpu_convert_display(pixels);
+    *width = display_width;
+    *height = display_height;
+    return 1;
 }
 
 void gpu_frame_begin(void)
@@ -3818,13 +4418,22 @@ void gpu_frame_end(void)
         --frame_present_depth;
 }
 
+sint32 gpu_get_scanout_rect(PSX_RECT *visible)
+{
+    if (!visible || (display_state & 6u))
+        return 0;
+    *visible = (PSX_RECT){(sint16)(display_x - display_offset_x), (sint16)(display_y - display_offset_y), (sint16)display_width, (sint16)display_height};
+    return 1;
+}
+
 sint32 gpu_present(void)
 {
     if (frame_present_depth || (display_state & 2u))
         return 1;
     if (!raster_enabled())
         return 1;
-    gpu_convert_display();
+    gpu_vram_access(NULL, NULL);
+    gpu_convert_display(present_pixels);
     return xport_present(present_pixels, display_width, display_height, 0, 0, display_width, display_height, WND_TITLE);
 }
 
@@ -3870,6 +4479,7 @@ void gpu_init_empty(void)
     scanout_clock_started = 1u;
     scanout_fraction = native_disp_cached = native_draw_cached = 0u;
     display_state = 0;
+    gpu_vram_access(NULL, NULL);
     gpu_vram_invalidate();
     memset(VRAM, 0, sizeof(VRAM));
     active_tpage = 0;
@@ -3887,6 +4497,8 @@ void gpu_init_empty(void)
 sint32 gpu_load_vram(const char *path)
 {
     size_t n;
+    gpu_render_list_flush_suspended();
+    gpu_vram_access(NULL, NULL);
     gpu_vram_invalidate();
     return xport_file_read(path, VRAM, sizeof(VRAM), &n) && n == sizeof(VRAM);
 }
@@ -3897,7 +4509,8 @@ sint32 gpu_save_frame(const char *path)
     size_t n;
     if (!raster_enabled())
         return 0; /* No valid pixels to export in fast mode. */
-    gpu_convert_display();
+    gpu_vram_access(NULL, NULL);
+    gpu_convert_display(present_pixels);
     f = xport_fopen(path, "wb");
     if (!f)
         return 0;
@@ -3909,6 +4522,8 @@ sint32 gpu_save_frame(const char *path)
 /* Reset only host GPU state; PsyQ environment calls provide game dimensions */
 void gpu_reset_graph_state(void)
 {
+    gpu_render_list_invalidate();
+    gpu_vram_access(NULL, NULL);
     if (!++render_list_generation)
         render_list_generation = 1;
     if (render_list_capture)
@@ -4137,7 +4752,7 @@ DRAWENV *GetDrawEnv(DRAWENV *environment)
 {
     if (!environment || (!psyq_bound && !native_draw_cached))
         return NULL;
-    memcpy(environment, psyq_bound ? psx_addr(psyq_binding.draw_cache, sizeof(DRAWENV)) : &native_draw_cache, sizeof(DRAWENV));
+    memcpy(environment, psyq_bound ? (psyq_binding.native_state ? (void *)&psyq_binding.native_state->draw_cache : psx_addr(psyq_binding.draw_cache, sizeof(DRAWENV))) : &native_draw_cache, sizeof(DRAWENV));
     return environment;
 }
 
@@ -4145,7 +4760,17 @@ DRAWENV *PutDrawEnv(DRAWENV *environment)
 {
     if (!environment)
         return 0;
-    gpu_put_draw_env_native(environment, 0, 0);
+    gpu_put_draw_env_native(environment, 0, 0, 0);
+    return environment;
+}
+
+DRAWENV *PutDrawEnvNative(DRAWENV *environment)
+{
+    if (!environment)
+        return 0;
+    if (linked_submit)
+        abort();
+    gpu_put_draw_env_native(environment, 0, 0, 1);
     return environment;
 }
 
@@ -4192,10 +4817,10 @@ static void gpu_psyq_disp_env(DISPENV *environment)
     }
     else
     {
-        video = *(uint32 *)psx_addr(psyq_binding.video_mode, 4u);
-        cache = (DISPENV *)psx_addr(psyq_binding.display_cache, 20u);
+        video = psyq_binding.native_state ? psyq_binding.native_state->video_mode : *(uint32 *)psx_addr(psyq_binding.video_mode, 4u);
+        cache = psyq_binding.native_state ? &psyq_binding.native_state->display_cache : (DISPENV *)psx_addr(psyq_binding.display_cache, 20u);
     }
-    if ((psyq_bound && *(uint8 *)psx_addr(psyq_binding.graph_type, 1u) != 0u) || video > 1u)
+    if ((psyq_bound && (psyq_binding.native_state ? psyq_binding.native_state->graph_type : *(uint8 *)psx_addr(psyq_binding.graph_type, 1u)) != 0u) || video > 1u)
     {
         transfer_observation_failed = 1;
         return;
@@ -4213,7 +4838,7 @@ static void gpu_psyq_disp_env(DISPENV *environment)
     {
         environment->pad0 = (uint8)video;
         mode = 0x08000000 | (video ? 8 : 0) | (environment->isrgb24 ? 16 : 0) | (environment->isinter ? 32 : 0);
-        if (psyq_bound ? *(uint8 *)psx_addr(psyq_binding.reverse_flag, 1) : gpu_graph_control.reverse)
+        if (psyq_bound ? (psyq_binding.native_state ? psyq_binding.native_state->reverse_flag : *(uint8 *)psx_addr(psyq_binding.reverse_flag, 1)) : gpu_graph_control.reverse)
             mode |= 128;
         width = environment->disp.w;
         height = environment->disp.h;
@@ -4259,7 +4884,7 @@ static void gpu_psyq_disp_env(DISPENV *environment)
     {
         environment->pad0 = (uint8)video;
         mode = 0x08000000u | (video ? 8u : 0u) | (environment->isrgb24 ? 16u : 0u) | (environment->isinter ? 32u : 0u);
-        if (psyq_bound && *(uint8 *)psx_addr(psyq_binding.reverse_flag, 1u))
+        if (psyq_bound && (psyq_binding.native_state ? psyq_binding.native_state->reverse_flag : *(uint8 *)psx_addr(psyq_binding.reverse_flag, 1u)))
             mode |= 128u;
         width = environment->disp.w;
         height = environment->disp.h;
@@ -4290,28 +4915,52 @@ sint32 gpu_get_display_env(DISPENV *environment)
 {
     if (!environment || (!psyq_bound && !native_disp_cached))
         return 0;
-    memcpy(environment, psyq_bound ? psx_addr(psyq_binding.display_cache, sizeof(DISPENV)) : &native_disp_cache, sizeof(DISPENV));
+    memcpy(environment, psyq_bound ? (psyq_binding.native_state ? (void *)&psyq_binding.native_state->display_cache : psx_addr(psyq_binding.display_cache, sizeof(DISPENV))) : &native_disp_cache, sizeof(DISPENV));
     return 1;
 }
 
 void gpu_clear_menu_surfaces(void)
 {
     uint32 y;
+    gpu_vram_access(NULL, NULL);
     gpu_vram_invalidate_rows(0, 256);
     for (y = 0; y < 256; y++)
         memset(VRAM + y * VRAM_W, 0, 640 * sizeof(uint16));
 }
 
+static sint32 gpu_marge_length(uint32 first_length, uint32 second_length)
+{
+    uint32 length = first_length + second_length + 1u;
+    return length >= 17u ? -1 : (sint32)length;
+}
+
 sint32 MargePrim(uint32 first, uint32 second)
 {
-    uint32 first_length, second_length, length;
+    uint32 first_length, second_length;
+    sint32 length;
     first_length = r_u8(first + 3u);
     second_length = r_u8(second + 3u);
-    length = first_length + second_length + 1u;
-    if (length >= 17u)
+    length = gpu_marge_length(first_length, second_length);
+    if (length < 0)
         return -1;
     w_u8(first + 3u, length);
     w_u32(second, 0u);
+    return 0;
+}
+
+sint32 MargePrimNative(uint32 *first, uint32 *second)
+{
+    uint32 first_length, second_length, zero = 0;
+    sint32 length;
+    if (first == NULL || second == NULL || ((uintptr)first & 3u) || ((uintptr)second & 3u))
+        abort();
+    first_length = ((uint8 *)first)[3];
+    second_length = ((uint8 *)second)[3];
+    length = gpu_marge_length(first_length, second_length);
+    if (length < 0)
+        return -1;
+    xport_store_u8((uint8 *)first + 3u, length);
+    memcpy(second, &zero, sizeof(zero));
     return 0;
 }
 

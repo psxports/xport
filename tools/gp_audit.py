@@ -47,7 +47,171 @@ def literal_count(source, address):
     return len(re.findall(rf'0x0*{address:X}u?\b', source, re.IGNORECASE))
 
 
-def complete_binding_rows(root, config):
+def constant_gp_expressions(source, gp):
+    """Recognize only an isolated immutable local GP used by scalar accessors"""
+    from source_index import mask_c
+    if re.search(r'^\s*#', source, re.MULTILINE):
+        return []
+    source = mask_c(source)
+    declaration = list(re.finditer(r'\bconst\s+uint32\s+gp\s*=\s*(0x[0-9a-fA-F]+)[uU]?\s*;', source))
+    if len(declaration) != 1:
+        return []
+    declaration = declaration[0]
+    if int(declaration.group(1), 16) != gp:
+        return []
+    prefix = source[:declaration.start()]
+    if prefix.count('{') != 1 or '}' in prefix:
+        return []
+    pattern = re.compile(r'\b(r_[us](?:8|16|32|64)|w_u(?:8|16|32|64)|psx_addr)\s*\(\s*'
+                         r'(?P<expression>gp\s*(?P<sign>[+-])\s*(?P<offset>0x[0-9a-fA-F]+|[0-9]+)[uU]?)\s*(?=[,)])')
+    expressions = list(pattern.finditer(source))
+    permitted = [(declaration.start(), declaration.end())]
+    permitted += [match.span('expression') for match in expressions]
+    if any(not any(start <= match.start() < end for start, end in permitted)
+           for match in re.finditer(r'\bgp\b', source)):
+        return []
+    result = []
+    for match in expressions:
+        # larger unsuffixed integer types and octal expressions remain unresolved
+        spelling = match.group('offset')
+        if spelling.startswith('0') and not spelling.lower().startswith('0x') and len(spelling) > 1:
+            continue
+        offset = int(spelling, 16 if spelling.lower().startswith('0x') else 10)
+        if offset > 0xffffffff:
+            continue
+        value = gp + offset if match.group('sign') == '+' else gp - offset
+        result.append({'expression': match.group('expression'), 'accessor': match.group(1),
+                       'start_offset': match.start('expression'), 'end_offset': match.end('expression'),
+                       'expected_address': value & 0xffffffff})
+    return result
+
+
+def literal_gp_expressions(source, gp):
+    from source_index import mask_c
+    if re.search(r'^\s*#', source, re.MULTILINE):
+        return []
+    pattern = re.compile(r'\b(r_[us](?:8|16|32|64)|w_u(?:8|16|32|64)|psx_addr)\s*\(\s*'
+                         r'(?P<expression>(?P<base>0x[0-9a-fA-F]+)[uU]?\s*(?P<sign>[+-])\s*'
+                         r'(?P<offset>0x[0-9a-fA-F]+|[0-9]+)[uU]?)\s*(?=[,)])')
+    result = []
+    for match in pattern.finditer(mask_c(source)):
+        spelling = match.group('offset')
+        if int(match.group('base'), 16) != gp:
+            continue
+        if spelling.startswith('0') and not spelling.lower().startswith('0x') and len(spelling) > 1:
+            continue
+        offset = int(spelling, 16 if spelling.lower().startswith('0x') else 10)
+        if offset > 0xffffffff:
+            continue
+        value = gp + offset if match.group('sign') == '+' else gp - offset
+        result.append({'expression': match.group('expression'), 'accessor': match.group(1),
+                       'start_offset': match.start('expression'), 'end_offset': match.end('expression'),
+                       'expected_address': value & 0xffffffff})
+    return result
+
+
+def sole_wrapper_name(source):
+    from source_index import mask_c, matching
+    if re.search(r'^\s*#', source, re.MULTILINE):
+        return None
+    masked = mask_c(source)
+    body = masked[masked.find('{') + 1:masked.rfind('}')].strip()
+    marker = re.match(r'FUNCTION_MARKER\s*\(', body)
+    if not marker:
+        return None
+    closing = matching(body, body.find('('), '(', ')')
+    rest = body[closing + 1:].lstrip()
+    if not rest.startswith(';'):
+        return None
+    rest = rest[1:].strip()
+    call = re.match(r'(?:return\s+)?(\w+)\s*\(', rest)
+    if not call:
+        return None
+    closing = matching(rest, rest.find('('), '(', ')')
+    return call.group(1) if rest[closing + 1:].strip() == ';' else None
+
+
+def static_helper_index(source, path, include_public=False):
+    from source_index import functions, mask_c
+    indexed = {}
+    macros = set(re.findall(r'^\s*#\s*define\s+(\w+)', source, re.MULTILINE))
+    for item in functions(source, path):
+        indexed.setdefault(item['name'], []).append(item)
+    result = {}
+    for name, matches in indexed.items():
+        if len(matches) != 1 or name in macros or name.startswith('sub_'):
+            continue
+        item = matches[0]
+        text = source[item['start']:item['end']]
+        masked = mask_c(text)
+        is_static = bool(re.search(r'\bstatic\b', masked.split('{', 1)[0]))
+        if not is_static and not include_public:
+            continue
+        if re.search(r'\bFUNCTION_MARKER\s*\(', masked) or re.search(r'^\s*#', text, re.MULTILINE):
+            continue
+        result[name] = dict(item, text=text, helper_kind='static' if is_static else 'sole_wrapper')
+    return result
+
+
+def reachable_static_helpers(source, helpers):
+    """Follow bounded direct same-file helper calls without crossing original bodies"""
+    from source_index import mask_c, matching
+    result = []
+    seen = set()
+    wrapper = sole_wrapper_name(source)
+    pending = [(source, [])]
+    while pending:
+        text, chain = pending.pop()
+        if len(chain) >= 8 or len(seen) >= 64 or re.search(r'^\s*#', text, re.MULTILINE):
+            continue
+        masked = mask_c(text)
+        opening = masked.find('{')
+        if opening < 0:
+            continue
+        body = masked[opening + 1:]
+        unevaluated = []
+        for match in re.finditer(r'\b(?:sizeof|_Alignof|decltype|typeof|noexcept)\s*\(', body):
+            start = body.find('(', match.start())
+            end = matching(body, start, '(', ')')
+            if end is not None:
+                unevaluated.append((start, end))
+        for name, helper in helpers.items():
+            if name in seen:
+                continue
+            if helper['helper_kind'] == 'sole_wrapper' and (chain or name != wrapper):
+                continue
+            uses = list(re.finditer(r'\b'+re.escape(name)+r'\b', body))
+            if not uses:
+                continue
+            valid = True
+            for use in uses:
+                tail = body[use.end():]
+                prefix = body[:use.start()].rstrip()
+                previous = re.search(r'\b(\w+)$', prefix)
+                if (not tail.lstrip().startswith('(') or prefix.endswith(('.', '->'))
+                        or (previous and previous.group(1) not in ('return', 'else'))
+                        or any(start < use.start() < end for start, end in unevaluated)):
+                    valid = False
+                    break
+            if not valid:
+                continue
+            seen.add(name)
+            path = chain + [name]
+            result.append(dict(helper, call_path=path))
+            pending.append((helper['text'], path))
+    return result
+
+
+def selected_rows(rows, images=None, addresses=None):
+    images, addresses = set(images or []), set(addresses or [])
+    selected = [row for row in rows if (not images or row[0] in images)
+                and (not addresses or row[1] in addresses)]
+    if images - {row[0] for row in selected} or addresses - {row[1] for row in selected}:
+        raise ValueError('Requested GP audit selection contains unavailable bindings')
+    return selected
+
+
+def complete_binding_rows(root, config, images=None, addresses=None):
     from contextlib import closing
     from project_context import connect, source_body, translation_state
     database = root/config['paths']['analysis_database']
@@ -58,7 +222,8 @@ def complete_binding_rows(root, config):
         raise ValueError('Complete translation database is unavailable')
     with closing(saved), closing(sqlite3.connect(database.as_uri()+'?mode=ro', uri=True)) as originals:
         originals.row_factory = sqlite3.Row
-        for binding in saved.execute('SELECT * FROM translations ORDER BY image,address'):
+        bindings = saved.execute('SELECT * FROM translations ORDER BY image,address').fetchall()
+        for binding in selected_rows(bindings, images, addresses):
             original = originals.execute('SELECT * FROM functions WHERE image=? AND address=?',
                                          (binding['image'], binding['address'])).fetchone()
             if original is None or not translation_state(root, original, binding, cache)['decompiled']:
@@ -69,24 +234,36 @@ def complete_binding_rows(root, config):
     return rows
 
 
-def audit(root, config, suspect_bases, complete_bindings=False):
+def audit(root, config, suspect_bases, complete_bindings=False, images=None, addresses=None):
     database = root/config['paths']['analysis_database']
     if complete_bindings:
-        rows = complete_binding_rows(root, config)
+        rows = complete_binding_rows(root, config, images, addresses)
     else:
         with sqlite3.connect(database.as_uri()+'?mode=ro', uri=True) as db:
             rows = db.execute("""SELECT image,address,source_path,start_offset,end_offset
                              FROM implementations WHERE mapping_status='mapped' ORDER BY image,address""").fetchall()
-    profiles = root/config.get('paths', {}).get('ida_configs', 'tools/ida')
+        rows = selected_rows(rows, images, addresses)
+    from ida_index import index_profile
+    with sqlite3.connect(database.as_uri()+'?mode=ro', uri=True) as db:
+        columns = {row[1] for row in db.execute('PRAGMA table_info(functions)')}
+        indexed_listings = ({(image, address): listing for image, address, listing in
+                             db.execute('SELECT image,address,listing FROM functions')}
+                            if 'listing' in columns else {})
     profile_cache = {}
     source_cache = {}
+    helper_cache = {}
     functions = []
     candidate_bases = {}
     inferred_bases = {}
     totals = {'mapped': len(rows), 'with_gp_memory': 0, 'operands': 0, 'wrong_literals': 0,
-              'unresolved_operands': 0, 'ambiguous_literals': 0}
+              'unresolved_operands': 0, 'ambiguous_literals': 0, 'constant_expression_operands': 0,
+              'static_helper_operands': 0, 'wrapper_helper_operands': 0}
     for image, address, source_path, start, end in rows:
-        listing_path = root/config['paths'].get('ida_exports', 'orig/images')/image/'functions'/f'{address:08X}.lst'
+        indexed = indexed_listings.get((image, address))
+        listing_path = ((root / indexed).resolve() if indexed else
+                        root/config['paths'].get('ida_exports', 'orig/images')/image/'functions'/f'{address:08X}.lst')
+        if not listing_path.resolve().is_relative_to(root.resolve()):
+            raise ValueError('Indexed GP listing escapes the project')
         if not listing_path.is_file():
             continue
         listing = listing_path.read_text(encoding='utf-8', errors='replace')
@@ -96,13 +273,21 @@ def audit(root, config, suspect_bases, complete_bindings=False):
         totals['with_gp_memory'] += 1
         totals['operands'] += len(offsets)
         if image not in profile_cache:
-            profile_cache[image] = json.loads((profiles/(image+'.json')).read_text(encoding='utf-8'))
+            profile_cache[image] = json.loads(index_profile(root, config, image).read_text(encoding='utf-8'))
         gp = profile_cache[image].get('gp')
         if type(gp) is not int or not 0 < gp <= 0xffffffff:
             raise ValueError('Missing reviewed runtime GP for '+image)
         if source_path not in source_cache:
-            source_cache[source_path] = (root/source_path).read_text(encoding='utf-8-sig')
-        source = source_cache[source_path][start:end]
+            path = root/source_path
+            source_cache[source_path] = (path.read_text(encoding='utf-8-sig') if complete_bindings
+                                         else path.read_bytes().decode('utf-8-sig'))
+        from source_index import mask_c
+        raw_source = source_cache[source_path][start:end]
+        source = mask_c(raw_source)
+        constant_expressions = constant_gp_expressions(raw_source, gp) + literal_gp_expressions(raw_source, gp)
+        if source_path not in helper_cache:
+            helper_cache[source_path] = static_helper_index(source_cache[source_path], source_path, include_public=True)
+        helpers = reachable_static_helpers(raw_source, helper_cache[source_path])
         expected_addresses = {(gp+offset) & 0xffffffff for offset in offsets}
         memory_literals = [int(match.group(1), 16) for match in MEMORY_LITERAL.finditer(source)]
         listing_absolutes = {int(value, 16) for value in re.findall(r'\b0x(8[0-9A-Fa-f]{7})\b', listing)}
@@ -115,23 +300,52 @@ def audit(root, config, suspect_bases, complete_bindings=False):
         for offset in offsets:
             expected = (gp+offset) & 0xffffffff
             expected_count = literal_count(source, expected)
+            expressions = [item for item in constant_expressions if item['expected_address'] == expected]
+            helper_occurrences = []
+            for helper in helpers:
+                count = literal_count(mask_c(helper['text']), expected)
+                helper_expressions = [item for item in constant_gp_expressions(helper['text'], gp) + literal_gp_expressions(helper['text'], gp)
+                                      if item['expected_address'] == expected]
+                if count or helper_expressions:
+                    helper_occurrences.append({'symbol': helper['name'], 'body_sha256': helper['sha256'],
+                                               'helper_kind': helper['helper_kind'],
+                                               'call_path': helper['call_path'], 'expected_occurrences': count,
+                                               'constant_expressions': helper_expressions})
             wrong = []
             for base in suspect_bases:
                 candidate = (base+offset) & 0xffffffff
-                count = literal_count(source, candidate)
+                direct_count = literal_count(source, candidate)
+                helper_counts = [{'symbol': helper['name'], 'body_sha256': helper['sha256'],
+                                  'occurrences': literal_count(mask_c(helper['text']), candidate)}
+                                 for helper in helpers]
+                helper_counts = [item for item in helper_counts if item['occurrences']]
+                count = direct_count + sum(item['occurrences'] for item in helper_counts)
                 if count and candidate not in expected_addresses:
                     direct = bool(re.search(rf'(?:0x|_){candidate:08X}\b', listing, re.IGNORECASE))
                     wrong.append({'base': base, 'address': candidate, 'occurrences': count,
+                                  'direct_occurrences': direct_count, 'helpers': helper_counts,
                                   'also_direct_absolute_in_listing': direct})
                     if direct:
                         totals['ambiguous_literals'] += count
                     else:
                         totals['wrong_literals'] += count
-            if not expected_count and not wrong:
+            if not expected_count and expressions:
+                totals['constant_expression_operands'] += 1
+            static_matches = [item for item in helper_occurrences if item['helper_kind'] == 'static']
+            wrapper_matches = [item for item in helper_occurrences if item['helper_kind'] == 'sole_wrapper']
+            if not expected_count and not expressions and static_matches:
+                totals['static_helper_operands'] += 1
+            if not expected_count and not expressions and not static_matches and wrapper_matches:
+                totals['wrapper_helper_operands'] += 1
+            if not expected_count and not expressions and not helper_occurrences and not wrong:
                 totals['unresolved_operands'] += 1
             operands.append({'offset': offset, 'expected_address': expected,
-                             'expected_occurrences': expected_count, 'wrong': wrong})
-        unresolved = [row['offset'] for row in operands if not row['expected_occurrences'] and not row['wrong']]
+                             'expected_occurrences': expected_count,
+                             'constant_expressions': expressions, 'static_helpers': static_matches,
+                             'wrapper_helpers': wrapper_matches, 'wrong': wrong})
+        unresolved = [row['offset'] for row in operands if not row['expected_occurrences']
+                      and not row['constant_expressions'] and not row['static_helpers']
+                      and not row['wrapper_helpers'] and not row['wrong']]
         inferred = {}
         for offset in unresolved:
             for literal in set(memory_literals)-expected_addresses-listing_absolutes:
@@ -150,6 +364,7 @@ def audit(root, config, suspect_bases, complete_bindings=False):
     ranked = sorted(candidate_bases.items(), key=lambda item: (-item[1], item[0]))[:32]
     inferred_ranked = sorted(inferred_bases.items(), key=lambda item: (-item[1]['matched_offsets'], item[0]))
     return {'schema': 1, 'source_scope': 'complete_bindings' if complete_bindings else 'derived_implementations',
+            'selection': {'images': sorted(set(images or [])), 'addresses': sorted(set(addresses or []))},
             'suspect_bases': suspect_bases, 'totals': totals,
             'candidate_bases': [{'base': base, 'pair_count': count} for base, count in ranked],
             'inferred_bases': [{'base': base, **counts} for base, counts in inferred_ranked],
@@ -195,11 +410,14 @@ def main():
     parser.add_argument('--report', type=Path)
     parser.add_argument('--emit-patch', action='store_true')
     parser.add_argument('--strict', action='store_true')
+    parser.add_argument('--image', action='append', help='Audit only selected images; repeatable')
+    parser.add_argument('--address', action='append', type=lambda value: int(value, 0),
+                        help='Audit only selected addresses within the image selection; repeatable')
     parser.add_argument('--complete-bindings', action='store_true',
                         help='Read current audited project bindings without creating a native source index')
     args = parser.parse_args()
     root, config = load_project()
-    result = audit(root, config, args.suspect_base, args.complete_bindings)
+    result = audit(root, config, args.suspect_base, args.complete_bindings, args.image, args.address)
     if args.emit_patch:
         print(correction_patch(root, result), end='')
         return 0

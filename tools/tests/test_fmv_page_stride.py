@@ -107,13 +107,17 @@ int main(void) {
 #include "psx.h"
 #include <assert.h>
 #include <string.h>
-static uint32 samples[2],reads;
+static uint32 samples[2],reads,supplied[2],supplier_reads,use_supplier;
+static uint32 supplied_buttons(void *context,sint32 controller) {assert(context==supplied);++supplier_reads;return supplied[controller];}
 static SpuCommonAttr captured;
 static struct { SpuCommonAttr sound; } fmv;
 uint32 xport_input_read(sint32 controller) {++reads;return samples[controller];}
 void SpuGetCommonAttr(SpuCommonAttr *p) {p->mvol.left=777;p->cd.volume.left=888;}
 void SpuSetCommonAttr(SpuCommonAttr *p) {captured=*p;}
+""" + fixture.function(source, 'fmv_read_buttons') + r"""
 static uint32 poll(sint32 failed,sint32 presented,sint32 skip_after_present) {
+ XportFmvPresentation options={0},*presentation=&options;
+ if(use_supplier){options.read_buttons=supplied_buttons;options.context=supplied;}
  uint32 controller,controllers=3,skip_buttons=0xFFFF,interruption=0;
  sint32 skipped=0;
 """
@@ -126,6 +130,9 @@ int main(void) {
  assert(!poll(1,1,1) && !reads);
  assert(!poll(0,1,0) && !reads);
  assert(poll(0,1,1)==(PADstart|PADRdown) && reads==2);
+ use_supplier=1;reads=0;supplied[0]=PADRdown;supplied[1]=PADstart;
+ assert(!poll(0,0,1) && !supplier_reads);
+ assert(poll(0,1,1)==(PADstart|PADRdown) && !reads && supplier_reads==2);
  setup(1);assert(captured.mask==SPU_COMMON_CDMIX && captured.cd.mix==SPU_ON);
  assert(fmv.sound.mvol.left==777 && fmv.sound.cd.volume.left==888);
  setup(0);assert(captured.mask & SPU_COMMON_MVOLL);

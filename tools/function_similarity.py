@@ -81,7 +81,7 @@ def load_functions(db):
         raw = (ROOT / source).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == expected, ('image changed', name)
         blobs[name] = raw[offset:]
-    for image, address, name, size, sha, status in db.execute('SELECT image,address,name,bytes,sha256,status FROM functions ORDER BY bytes,image,address'):
+    for image, address, name, size, sha, status in db.execute("SELECT image,address,name,bytes,sha256,status FROM functions WHERE COALESCE(boundary_status,'')!='rejected_zero_filled_overlay_reservation' ORDER BY bytes,image,address"):
         rows = function_instruction_rows(db, image, address)
         words = []
         base = images[image][3]
