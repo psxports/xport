@@ -15,9 +15,23 @@ typedef struct VlcDecoder
     uint32 limit;
 } VlcDecoder;
 
-static VlcDecoder default_decoder = {{NULL, NULL, 0, 0, 0, 0, {0, 0, 0}}, NULL, 0xFFFFFFFFu};
+typedef struct VlcBounds
+{
+    const uint16 *source_end;
+    uint16 *output_end;
+} VlcBounds;
+
+static VlcDecoder default_decoder = {
+    {NULL, NULL, 0, 0, 0, 0, {0, 0, 0}},
+    NULL,
+    0xFFFFFFFFu
+};
 #if MDEC_CUSTOM
-static VlcDecoder table_decoder = {{NULL, NULL, 0, 0, 0, 0, {0, 0, 0}}, NULL, 0xFFFFFFFFu};
+static VlcDecoder table_decoder = {
+    {NULL, NULL, 0, 0, 0, 0, {0, 0, 0}},
+    NULL,
+    0xFFFFFFFFu
+};
 #endif
 
 static uint32 vlc_ac_token(uint32 bits)
@@ -89,24 +103,40 @@ static void vlc_write32(void *pointer, uint32 value)
     vlc_write16((uint8 *)pointer + 2, (uint16)(value >> 16));
 }
 
-static void vlc_consume(VlcState *state, uint32 count)
+static sint32 vlc_source_available(const VlcState *state, const VlcBounds *bounds)
+{
+    return bounds == NULL || state->source < bounds->source_end;
+}
+
+static sint32 vlc_output_available(const VlcState *state, const VlcBounds *bounds)
+{
+    return bounds == NULL || state->output < bounds->output_end;
+}
+
+static sint32 vlc_consume(VlcState *state, uint32 count, const VlcBounds *bounds)
 {
     uint32 total = state->consumed + count;
     state->bits <<= count & 31u;
     state->consumed = total & 15u;
     if (total & 16u)
     {
+        if (!vlc_source_available(state, bounds))
+            return 0;
         state->bits |= (uint32)vlc_read16(state->source++) << state->consumed;
     }
+    return 1;
 }
 
-static void vlc_escape(VlcState *state)
+static sint32 vlc_escape(VlcState *state, const VlcBounds *bounds)
 {
+    if (!vlc_output_available(state, bounds) || !vlc_source_available(state, bounds))
+        return 0;
     vlc_write16(state->output++, (uint16)(state->bits >> 16));
     state->bits = (state->bits << 16) | (uint32)vlc_read16(state->source++) << state->consumed;
+    return 1;
 }
 
-static int vlc_decode(VlcDecoder *decoder, const uint32 *source, uint32 *destination, const uint16 *table)
+static int vlc_decode(VlcDecoder *decoder, const uint32 *source, uint32 *destination, const uint16 *table, const VlcBounds *bounds)
 {
     VlcState state;
     uint16 *chunk_limit;
@@ -148,7 +178,8 @@ decode_ac:
             additional = vlc_read32(table_base + index + 2u);
         else
         {
-            vlc_consume(&state, 8u);
+            if (!vlc_consume(&state, 8u, bounds))
+                return -1;
             first_code = vlc_read32(table_base + 32768u + 2u * (state.bits >> 23));
             additional = 0u;
         }
@@ -160,19 +191,24 @@ decode_ac:
         if (!first_code)
         {
             first_code = vlc_ac_token(state.bits);
-            vlc_consume(&state, 8u);
+            if (!vlc_consume(&state, 8u, bounds))
+                return -1;
             if (first_code)
                 first_code -= 8u;
             additional = 0u;
         }
     }
-    vlc_consume(&state, first_code & 255u);
+    if (!vlc_consume(&state, first_code & 255u, bounds))
+        return -1;
     coefficient = first_code >> 16;
     if (coefficient == 0x7C1Fu)
     {
-        vlc_escape(&state);
+        if (!vlc_escape(&state, bounds))
+            return -1;
         goto decode_ac;
     }
+    if (!vlc_output_available(&state, bounds))
+        return -1;
     vlc_write16(state.output, (uint16)coefficient);
     if (coefficient == 0xFE00u)
         goto decode_dc;
@@ -182,9 +218,12 @@ decode_ac:
     coefficient = additional & 65535u;
     if (coefficient == 0x7C1Fu)
     {
-        vlc_escape(&state);
+        if (!vlc_escape(&state, bounds))
+            return -1;
         goto decode_ac;
     }
+    if (!vlc_output_available(&state, bounds))
+        return -1;
     vlc_write16(state.output, (uint16)coefficient);
     if (coefficient == 0xFE00u)
         goto decode_dc;
@@ -194,9 +233,12 @@ decode_ac:
         goto decode_ac;
     if (coefficient == 0x7C1Fu)
     {
-        vlc_escape(&state);
+        if (!vlc_escape(&state, bounds))
+            return -1;
         goto decode_ac;
     }
+    if (!vlc_output_available(&state, bounds))
+        return -1;
     vlc_write16(state.output, (uint16)coefficient);
     if (coefficient == 0xFE00u)
         goto decode_dc;
@@ -205,6 +247,8 @@ decode_ac:
 
 decode_dc:
     coefficient = state.bits >> 22;
+    if (!vlc_output_available(&state, bounds))
+        return -1;
     state.output += 1u;
     if (coefficient == (state.block ? 0x3FFu : 0x1FFu))
         goto finished;
@@ -241,6 +285,8 @@ decode_dc:
         state.consumed = count & 15u;
         if (count & 16u)
         {
+            if (!vlc_source_available(&state, bounds))
+                return -1;
             state.bits |= (uint32)vlc_read16(state.source) << state.consumed;
             state.source += 1u;
         }
@@ -253,9 +299,12 @@ decode_dc:
     }
     else
     {
-        vlc_consume(&state, 10u);
+        if (!vlc_consume(&state, 10u, bounds))
+            return -1;
         coefficient |= state.quantization;
     }
+    if (!vlc_output_available(&state, bounds))
+        return -1;
     vlc_write16(state.output, (uint16)coefficient);
     if (chunk_limit && state.output >= chunk_limit)
     {
@@ -279,15 +328,39 @@ finished:
 
 int DecDCTvlc(uint32 *bs, uint32 *buf)
 {
-    return vlc_decode(&default_decoder, bs, buf, NULL);
+    return vlc_decode(&default_decoder, bs, buf, NULL, NULL);
 }
 
 #if MDEC_CUSTOM
 int DecDCTvlc2(uint32 *bs, uint32 *buf, DECDCTTAB table)
 {
-    return vlc_decode(&table_decoder, bs, buf, table);
+    return vlc_decode(&table_decoder, bs, buf, table, NULL);
 }
 #endif
+
+sint32 mdec_vlc_decode_span(const uint32 *source, uint32 source_bytes, uint32 *destination, uint32 destination_words, const uint16 *table)
+{
+    VlcDecoder decoder = {
+        {NULL, NULL, 0, 0, 0, 0, {0, 0, 0}},
+        NULL, 0xFFFFFFFFu
+    };
+    VlcBounds bounds;
+    uint32 header;
+    if (source == NULL || source_bytes < 12u || destination == NULL || destination_words == 0u)
+        return -1;
+    if (((uintptr)source & 3u) != 0u || ((uintptr)destination & 3u) != 0u || destination_words > (size_t)-1 / sizeof(*destination))
+        return -1;
+#if !MDEC_CUSTOM
+    if (table != NULL)
+        return -1;
+#endif
+    header = vlc_read32(source);
+    if ((header & 65535u) >= destination_words)
+        return -1;
+    bounds.source_end = (const uint16 *)source + source_bytes / 2u;
+    bounds.output_end = (uint16 *)(destination + destination_words);
+    return vlc_decode(&decoder, source, destination, table, &bounds);
+}
 
 static int vlc_set_size(VlcDecoder *decoder, int size)
 {

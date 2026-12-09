@@ -44,12 +44,20 @@ def process_running(name):
     return any(line.lower().startswith(('"'+name+'"').lower()) for line in result.stdout.splitlines())
 
 
+class CommandFailure(RuntimeError):
+    def __init__(self, argv, exit_code, seconds):
+        super().__init__('Command failed with exit code '+str(exit_code)+': '+str(argv[0]))
+        self.exit_code=exit_code
+        self.seconds=seconds
+
+
 def run_command(argv,root,log,environment=None):
     started=time.perf_counter();env=normalized_environment(updates=environment)
     result=subprocess.run(argv,cwd=root,env=env,capture_output=True,text=True,errors='replace',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     log.append('$ '+' '.join(str(x) for x in argv)+'\n'+result.stdout+result.stderr)
-    if result.returncode:raise RuntimeError('Command failed with exit code '+str(result.returncode)+': '+str(argv[0]))
-    return dict(seconds=round(time.perf_counter()-started,3),exit_code=result.returncode)
+    seconds=round(time.perf_counter()-started,3)
+    if result.returncode:raise CommandFailure(argv,result.returncode,seconds)
+    return dict(seconds=seconds,exit_code=result.returncode)
 
 
 def write_json(path,value):
@@ -91,10 +99,16 @@ def source_hygiene(root):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--no-build',action='store_true');parser.add_argument('--no-tests',action='store_true');parser.add_argument('--no-format',action='store_true');parser.add_argument('--architecture',choices=('x86','x64'));args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--no-build',action='store_true');parser.add_argument('--no-tests',action='store_true');parser.add_argument('--no-format',action='store_true');parser.add_argument('--architecture',choices=('x86','x64'))
+    parser.add_argument('--keep-going',action='store_true',help='Collect all configured test failures; retain FAIL and skip artifacts/staging after any failure')
+    args=parser.parse_args()
     root,project=load_project();settings=project.get('code_refresh',{});started=time.perf_counter();steps={};logs=[];failure=None
     report_path=artifact_path(settings.get('report','status/code-refresh-latest.json'));log_path=artifact_path(settings.get('log','status/code-refresh-latest.log'))
     build=settings.get('build')
+    def checkpoint():
+        write_json(report_path,dict(version=1,project=project['name'],result='RUNNING',
+            seconds=round(time.perf_counter()-started,3),steps=steps,error=None))
+        log_path.parent.mkdir(parents=True,exist_ok=True);log_path.write_text('\n'.join(logs),encoding='utf-8')
     try:
         if build and not args.no_build and build.get('configuration', 'Debug') != 'Debug':
             raise ValueError('code_refresh uses Debug; final Release uses build_native --configuration Release')
@@ -115,11 +129,24 @@ def main():
             steps['build']=run_command(command,root,logs)
             steps['build'].update(architecture=args.architecture or build.get('platform','x86'),executable=executable.relative_to(root).as_posix(),sha256=digest(executable))
         if not args.no_tests:
-            tests=[]
-            for test in settings.get('tests',[]):
+            tests=steps['tests']=[]
+            configured=settings.get('tests',[])
+            summary=steps['test_summary']=dict(configured=len(configured),executed=0,failed=0,skipped=len(configured),keep_going=args.keep_going)
+            for test in configured:
                 argv=[sys.executable if value=='{python}' else value for value in test['argv']]
-                outcome=run_command(argv,root,logs);outcome['name']=test['name'];tests.append(outcome)
-            steps['tests']=tests
+                at=time.perf_counter()
+                try:
+                    outcome=run_command(argv,root,logs);outcome.update(name=test['name'],result='PASS');tests.append(outcome)
+                except Exception as error:
+                    tests.append(dict(name=test['name'],result='FAIL',exit_code=getattr(error,'exit_code',None),
+                                      seconds=getattr(error,'seconds',round(time.perf_counter()-at,3)),
+                                      error=type(error).__name__+': '+str(error)))
+                    summary['failed']+=1
+                    if not args.keep_going:raise
+                finally:
+                    summary.update(executed=len(tests),skipped=len(configured)-len(tests))
+                    checkpoint()
+            if summary['failed']:raise RuntimeError(str(summary['failed'])+' configured test(s) failed; see recorded test results')
         steps['artifacts']=refresh_artifacts(root,settings.get('artifacts',[]))
         from project_context import queue
         steps['translation_queue']=queue(root,project,limit=1)['counts']

@@ -37,6 +37,7 @@
     indexedDB.deleteDatabase('XPORT_PRELOAD_CACHE_' + manifest.name);
     const valid = new Set(manifest.packages.map((_, i) => 'data/' + i)
       .concat(Object.keys(manifest.music).map(track => 'music/' + track))
+      .concat(Object.keys(manifest.voice || {}).map(track => 'voice/' + track))
       .concat(Object.keys(manifest.video || {}).map(videoCacheKey)));
     const request = db.transaction('assets', 'readwrite').objectStore('assets').openCursor();
     request.onsuccess = () => {
@@ -223,11 +224,15 @@
 
   Module.xportMusic = new Map();
   Module.xportMusicOpen = track => {
-    const asset = manifest.music[track];
+    track = String(track);
+    const voice = track.startsWith('VOICE/');
+    const name = voice ? track.slice(6) : track;
+    const asset = (voice ? manifest.voice || {} : manifest.music)[name];
+    const cacheKey = (voice ? 'voice/' : 'music/') + name;
     if (!asset) return null;
     const state = {data: new Uint8Array(asset.size), received: 0, failed: false};
     (async () => {
-      const existing = await cached('music/' + track, asset);
+      const existing = await cached(cacheKey, asset);
       if (existing) {
         state.data.set(existing);
         state.received = asset.size;
@@ -243,7 +248,7 @@
         state.received += value.length;
       }
       if (state.received !== asset.size) throw new Error('Incomplete music');
-      await save('music/' + track, asset, state.data);
+      await save(cacheKey, asset, state.data);
     })().catch(error => { state.failed = true; console.error('Music download failed:', track, error); });
     return state;
   };

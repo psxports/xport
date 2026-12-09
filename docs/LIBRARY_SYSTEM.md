@@ -28,6 +28,10 @@ Supported conversions are d/i/u/o/x/X/p/c/s/n, escaped percent, flags -/+ /#/0, 
 
 Plain `%s` with a null reference has zero length, matching the original strlen boundary; width padding still applies. References must identify readable/writable spans whenever the conversion actually accesses bytes. The caller owns complete input/output spans and argument types. Numeric fields must fit the original 528-byte scratch region; a larger field aborts rather than corrupting host memory. This is an explicit supported-domain limit, not acceptance of original stack-overflow behavior. Platform sprintf and the old sprintfPSX entry are unchanged. Project rollout and unexecuted checks belong to RUNTIME_EVIDENCE.json.
 
+`psx_format_arguments_bounded(destination, capacity, format, defaults, read_argument, context)` uses the same formatter and requires space for the terminating NUL. Zero capacity or an overflowing literal/field aborts before that output write; earlier output and argument effects remain. It does not truncate or retry formatting. The existing unbounded entry retains caller-owned output spans.
+
+`psx_format_arguments_count(format, defaults, read_argument, context)` consumes the same arguments, validates string reads and preserves `%n`/`%hn` writes and the returned byte count while discarding output. This supports Release diagnostic suppression without inventing a successful printf stub or performing a second formatting pass. Unsupported conversions retain the formatter's stop-without-consuming behavior. The native formatter fixture exercises all three entries and checks bounded-write canaries.
+
 ## mallocPSX
 
 `mallocPSX(bytes)` and `freePSX(address)` operate on the BIOS user heap initialized by `psx_bios_init_user_heap`. Inputs and returned pointers are numeric guest addresses. The allocator preserves four-byte headers, the low-bit free flag, lazy adjacent-block coalescing, the next-fit cursor and heap growth state in DRAM. Failure retains the original zero or 0xFFFFFFFF result according to the failed scan path; free adds no native-pointer or null-pointer special case. These additive APIs introduce no required bindings or modules. Verify from tools with `python -B -m unittest tests.test_bios_user_heap -v`.
@@ -51,11 +55,16 @@ The historical constructor review did not establish a passing whole-GPU regressi
 
 ## Native root-counter stop
 
+`psx_native_irq_spu_bus_bind()` optionally replaces the IRQ-only MMIO route with a combined route to the existing native IRQ and SPU owners. Call it after `psx_root_counter_bind` when translated SDK code still accesses SPU registers through guest scalars. It does not initialize/reset devices or change clock/callback bindings. The 32-bit DICR port is also routed to the existing DMA interrupt owner for SDK callback registration; DMA transfer ports, GPU and timer-register routing remain disabled. Other addresses between the IRQ and SPU ranges remain rejected. The existing IRQ-only and full native bus bindings retain their contracts. Check routing with `tests.test_irq_spu_bus`; consuming-game startup and register readback require separate checks.
+
 - `psx_root_counter_stop(counter)` is the native StopRCnt835B8 body with reviewed immutable masks10/20/40/1 and I_MASK port1F801074. It selects counter low16,clears only the selected mask and returns1;native selector outside0..3 aborts before table access
 - Legacy `StopRCnt(counter,control_slot,mask_table)` remains unchanged for current guest-bound consumers. P2 ShutdownGameClock now uses the native variant without EXE table addresses and preserves event/critical-section order
 
 ## Native callback driver lifecycle
 
+`InterruptCallbackGuest(interrupt, storage, enabled_mask, callback, dispatch)` registers a numeric guest IRQ callback through the existing native IRQ table. The caller supplies its32-bit guest callback slot and16-bit SDK enabled-mask mirror and owns initialization gating. For a changed numeric identity, it temporarily clears I_MASK, publishes the guest slot/mirror, selects the native thunk, applies the existing PAD/root-counter clear modes, then restores I_MASK with the selected bit updated. A replacement using the same native thunk still applies clear modes; identical numeric identities return without mutation. Clearing removes the native callback. The return is the previous numeric guest identity. Valid IRQs are0..10; invalid IRQs or a nonzero callback without a thunk return0 without access. `InterruptCallback` retains its native-pointer identity semantics and shares only the mode-update helper. Physical device production/timing and guest callback ABI/routing remain caller integration requirements.
+
+- `psx_callback_reset_driver()` preserves the caller-bound native MMIO route and root-counter profile. Bind a bus covering IRQ, DPCR, timer1 and DICR before first use. The helper does not rebind the bus or reset its root clock; it returns NULL when already initialized or the actual SDK-owned driver pointer after initialization
 - `PsxCallbackDriver psx_callback_driver` is the single initialized/saved I_MASK/DPCR owner for shared ResetCallback and P2. Process-local IRQ/DMA/VBlank tables retain actual function pointers;retire guest exception-context storage and callback-address mirrors instead of allocating dummy native register arrays
 - Genuine PsyQ `stopIntr()` preserves EnterCriticalSection,device save/disable/acknowledge and DPCR mask order;`restartIntr()` restores I_MASK/DPCR then exits the critical section. ReturnNULL for the original inactive/no-change branch or the actual native owner pointer for success. Native restart does not publish a host context address to the guest BIOS vector
 
@@ -165,7 +174,7 @@ Use `qsortPSX`, `randPSX` and `srandPSX` instead of overriding host libc symbols
 
 ### __ltdf2
 
-Explicit reconstructed calls to `__ltdf2`, `__floatsisf`, `__fixsfsi`, `__divsf3`, `__extendsfdf2`, `__fixdfsi`, `__floatsidf` and `__truncdfsf2` use the shared runtime rather than native casts/operators. Their source algorithms preserve PsyQ bit ordering, half-up rounding, variable-shift count masking, saturation and non-IEEE zero/division behavior. `__ltdf2` returns only `-1` or `0` and orders NaN encodings by magnitude; it is not a host three-way comparator. `__fixsfsi(-0.0f)` returns `INT_MIN`. `__floatsisf(INT_MIN)` preserves the original nonterminating normalization loop; do not use this entry to introduce a new integer-conversion policy.
+Explicit reconstructed calls to `__ltdf2`, `__floatsisf`, `__fixsfsi`, `__divsf3`, `__extendsfdf2`, `__fixdfsi`, `__floatsidf` and `__truncdfsf2` use the shared runtime rather than native casts/operators. Their source algorithms preserve PsyQ bit ordering, half-up rounding, variable-shift count masking, saturation and non-IEEE zero/division behavior. `__ltdf2` returns only `-1` or `0` and orders NaN encodings by magnitude; it is not a host three-way comparator. `__fixsfsi(-0.0f)` returns `INT_MIN`. `__floatsisf(INT_MIN)` returns the original encoded result `0xCF000000` before normalization; the other inputs retain the original normalization and rounding policy.
 
 ### __mulsf3PSX
 
@@ -186,6 +195,10 @@ The native `LIBMATH` globals `math_errno` and `math_err_point` belong to `psx.c`
 ### VectorNormal
 
 `VectorNormal` and `VectorNormalS` use the immutable 192-entry PsyQ reciprocal square-root table owned by `src/psx.c`. PsyQ mathematical tables must belong to the shared runtime; never read them through consuming-game DRAM addresses or project table bindings. Zero vectors use coefficient zero and return zero components and length; the GPF operation sets IR0 to zero. This safe native zero contract does not reproduce the original invalid lookup before the reciprocal table or its image-dependent IR0 value.
+
+### psx_vblank_bind_host_counter
+
+`psx_vblank_bind_host_counter(counter)` borrows an aligned writable native `uint32` until it is unbound or replaced. Each delivered native VBlank increments that word before the existing BIOS/native callbacks. Binding a non-null word adopts its current value; `NULL` removes the word binding without resetting the internal count. Binding while the VBlank dispatcher marks dispatch active fails without changing state. This is the same counter owner used by `psx_vblank_bind_native_counter`, whose validated guest-address API remains available. The separate guest callback-table route installed by `psx_vblank_bind_guest` keeps precedence. Callers must keep the word alive and must not increment it from rendering or input polling; no new clock, callback or event polling is installed by this binding.
 
 ### psx_vblank_bind_native_counter
 

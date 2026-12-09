@@ -97,6 +97,42 @@ def validate_nop_chunk_normalization(original, current, raw, load, review, image
         raise ValueError('Chunk normalization changes original recorded extent')
 
 
+def validate_owner_extent_amendment(root, baseline, current, amendment, original_sha256, image):
+    fields = ('sha256', 'chunks', 'size')
+    if (amendment.get('address') != baseline['address'] or
+            amendment.get('previous') != {key: baseline[key] for key in fields} or
+            amendment.get('current') != {key: current[key] for key in fields}):
+        raise ValueError('Owner extent amendment differs from exact original records')
+    old_sites = {site for start, end in baseline['chunks'] for site in range(start, end, 4)}
+    new_sites = {site for start, end in current['chunks'] for site in range(start, end, 4)}
+    if (not old_sites < new_sites or current['size'] <= baseline['size'] or
+            current['end'] != max(end for start, end in current['chunks'])):
+        raise ValueError('Owner extent amendment must retain and extend the canonical prefix')
+    for key in ('retained_input', 'review'):
+        reference = amendment.get(key, {})
+        path = _owned(root, reference.get('path'))
+        if not path.is_relative_to(root / 'status') or _digest(path) != reference.get('sha256'):
+            raise ValueError('Unbound owner extent review or full original listing')
+    review = _read(_owned(root, amendment['review']['path']))
+    owners = [row for row in review.get('functions', []) if row.get('image') == image and
+              int(row.get('address', '0'), 16) == baseline['address']]
+    if len(owners) != 1:
+        raise ValueError('Missing unique owner original-body audit')
+    owner = owners[0]
+    if (owner.get('complete_mips_audit') is not True or owner.get('unresolved_semantics') != [] or
+            owner.get('original_image_sha256') != original_sha256 or
+            owner.get('original_function_sha256') != current['sha256'] or
+            owner.get('instruction_count', 0) * 4 != current['size']):
+        raise ValueError('Owner extent is not the complete reviewed original body')
+    listing = _owned(root, amendment['retained_input']['path']).read_text(encoding='utf-8-sig')
+    import re
+    supplied = [(int(site, 16), data.lower()) for site, data in re.findall(
+        r'^([0-9A-Fa-f]{8})\s+([0-9A-Fa-f]{8})\s', listing, re.M)]
+    expected = [(word['address'], word['bytes'].lower()) for word in current['raw_instructions']]
+    if supplied != expected:
+        raise ValueError('Owner full MIPS listing differs from selected complete words')
+
+
 def select_exports(root, project):
     """Return index inputs; original workflow consumers retain canonical inputs"""
     import startup
@@ -165,18 +201,40 @@ def select_exports(root, project):
             if type(address) is not int or address in normalizations:
                 raise ValueError('Duplicate or invalid canonical chunk normalization')
             normalizations[address] = review
+        amendments = {}
+        if binding.get('reviewed_owner_extents') is True:
+            provenance_path = folder / 'input-provenance.json'
+            if 'input-provenance.json' not in {item['path'] for item in accepted['files']}:
+                raise ValueError('Owner amendments are outside accepted artifact manifest')
+            for amendment in _read(provenance_path).get('owner_extent_amendments', []):
+                address = amendment.get('address')
+                if type(address) is not int or address in amendments or address in normalizations:
+                    raise ValueError('Invalid duplicate or conflicting owner extent amendment')
+                amendments[address] = amendment
+            if not amendments:
+                raise ValueError('Missing opt-in reviewed owner extent amendments')
+        used_amendments = set()
         used_normalizations = set()
         for row in baseline:
             current = by_address.get(row['address'])
-            if current is None or any(current[key] != row[key]
-                                      for key in ('sha256', 'size', 'end')):
-                raise ValueError('Supplemental IDA index changes a canonical body')
+            if current is None:
+                raise ValueError('Supplemental IDA index drops a canonical body')
+            if any(current[key] != row[key] for key in ('sha256', 'size', 'end')):
+                amendment = amendments.get(row['address'])
+                if amendment is None:
+                    raise ValueError('Supplemental IDA index changes a canonical body')
+                validate_owner_extent_amendment(root, row, current, amendment,
+                                               binding['original_sha256'], image)
+                used_amendments.add(row['address'])
+                continue
             if current['chunks'] != row['chunks']:
                 review = normalizations.get(row['address'])
                 if review is None:
                     raise ValueError('Supplemental IDA index changes canonical chunks')
                 validate_nop_chunk_normalization(row, current, raw, load, review, image)
                 used_normalizations.add(row['address'])
+        if used_amendments != set(amendments):
+            raise ValueError('Unused owner extent amendment')
         if used_normalizations != set(normalizations):
             raise ValueError('Unused canonical chunk normalization')
         for row in functions:

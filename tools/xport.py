@@ -37,7 +37,7 @@ def main():
         from xport_project import stage_sources
         print(json.dumps(stage_sources(root)))
         return
-    if tool in ('refactor', 'enhance'):
+    if tool == 'enhance' or (tool == 'refactor' and not tool_arguments):
         if tool_arguments:
             parser.error('This agent task takes its scope from the user request and current project context')
         document = 'docs/REFACTOR.md' if tool == 'refactor' else 'docs/ENHANCE.md'

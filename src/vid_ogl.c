@@ -718,7 +718,17 @@ typedef struct VID_FORMAT_INFO
     uint32 bytes, depth, nearest, comparison;
 } VID_FORMAT_INFO;
 
-static const VID_FORMAT_INFO vid_formats[] = {{GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, 4, 0, 0, 0}, {GL_RGB5_A1, GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, 2, 0, 0, 0}, {GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE, 1, 0, 1, 0}, {GL_RGBA16UI, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, 8, 0, 1, 0}, {GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, 4, 1, 0, 1}, {GL_RGBA32F, GL_RGBA, GL_FLOAT, 16, 0, 1, 0}, {GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, 8, 0, 0, 0}, {GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, 4, 1, 1, 0}, {GL_R8, GL_RED, GL_UNSIGNED_BYTE, 1, 0, 0, 0}};
+static const VID_FORMAT_INFO vid_formats[] = {
+    {GL_RGBA8,             GL_RGBA,            GL_UNSIGNED_BYTE,          4,  0, 0, 0},
+    {GL_RGB5_A1,           GL_RGBA,            GL_UNSIGNED_SHORT_5_5_5_1, 2,  0, 0, 0},
+    {GL_R8UI,              GL_RED_INTEGER,     GL_UNSIGNED_BYTE,          1,  0, 1, 0},
+    {GL_RGBA16UI,          GL_RGBA_INTEGER,    GL_UNSIGNED_SHORT,         8,  0, 1, 0},
+    {GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT,           4,  1, 0, 1},
+    {GL_RGBA32F,           GL_RGBA,            GL_FLOAT,                  16, 0, 1, 0},
+    {GL_RGBA16F,           GL_RGBA,            GL_HALF_FLOAT,             8,  0, 0, 0},
+    {GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT,           4,  1, 1, 0},
+    {GL_R8,                GL_RED,             GL_UNSIGNED_BYTE,          1,  0, 0, 0},
+};
 
 static const VID_FORMAT_INFO *vid_format(uint32 format)
 {
@@ -2856,7 +2866,14 @@ sint32 vid_target_next_part(uint32 part)
 
 sint32 vid_cube_capture(VID_TARGET *target, const float clear[3], VID_CUBE_RENDER render, void *context)
 {
-    static const float rotations[6][3][3] = {{{0, 0, -1}, {0, 1, 0}, {1, 0, 0}}, {{0, 0, 1}, {0, 1, 0}, {-1, 0, 0}}, {{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}, {{1, 0, 0}, {0, 0, 1}, {0, -1, 0}}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {{-1, 0, 0}, {0, 1, 0}, {0, 0, -1}}};
+    static const float rotations[6][3][3] = {
+        {{0, 0, -1}, {0, 1, 0},  {1, 0, 0} },
+        {{0, 0, 1},  {0, 1, 0},  {-1, 0, 0}},
+        {{1, 0, 0},  {0, 0, -1}, {0, 1, 0} },
+        {{1, 0, 0},  {0, 0, 1},  {0, -1, 0}},
+        {{1, 0, 0},  {0, 1, 0},  {0, 0, 1} },
+        {{-1, 0, 0}, {0, 1, 0},  {0, 0, -1}},
+    };
     if (frame_active || !target || target->released || !target->texture->cube || !clear || !render)
         return 0;
     if (!vid_begin(clear[0], clear[1], clear[2]))

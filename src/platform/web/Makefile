@@ -28,7 +28,8 @@ XPORT_SOURCES := \
 	$(XPORT_ROOT)/src/psx_stream.c \
 	$(XPORT_ROOT)/src/xport_fmv.c \
 	$(XPORT_ROOT)/src/xport_trace.c
-SOURCES := $(XPORT_SOURCES) $(APP_SOURCES)
+APP_EXCLUDE_SOURCES ?=
+SOURCES := $(filter-out $(APP_EXCLUDE_SOURCES),$(XPORT_SOURCES) $(APP_SOURCES))
 CXX_SOURCES := $(filter %.cpp %.cc %.cxx,$(SOURCES))
 OBJ_DIR := ../../../_build/web/$(CONFIG)
 LINK_RESPONSE := $(OBJ_DIR)/link.rsp

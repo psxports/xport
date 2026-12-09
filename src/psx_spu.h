@@ -278,6 +278,28 @@ extern "C"
     } SpuSequenceHandlers;
 
     extern SpuSequenceScheduler spu_sequence_scheduler;
+    /* operate on the selected guest sequence and VM bindings */
+    uint32 spu_sequence_guest_meta(sint16 sequence, sint16 separation, uint32 rate_address, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_damper(sint16 sequence, sint16 separation, uint8 value, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_reset_controllers(sint16 sequence, sint16 separation, SpuSequenceReverbEnable set_reverb, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_pan(sint16 sequence, sint16 separation, uint8 value, SpuSequenceVoiceVolumeSet set_voice_volume, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_set_voice_volume(sint16 sequence, sint16 bank, sint16 program, uint16 volume, uint16 pan);
+    uint32 spu_sequence_guest_set_program_volume(sint16 bank, sint16 program, uint8 value);
+    uint32 spu_sequence_guest_volume(sint16 sequence, sint16 separation, uint8 value, SpuSequenceVoiceVolumeSet set_voice_volume, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_expression(sint16 sequence, sint16 separation, uint8 value, SpuSequenceValueHandler set_program_volume, SpuSequenceVoiceVolumeSet set_voice_volume, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_bank(sint16 sequence, sint16 separation, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_rpn_lsb(sint16 sequence, sint16 separation, uint8 value, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_rpn_msb(sint16 sequence, sint16 separation, uint8 value, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_reverb_depth(sint16 sequence, sint16 separation, uint8 value, SpuSequenceReverbDepthSet set_depth, SpuSequenceHandler read_delta);
+    sint16 spu_sequence_guest_get_prog_atr(sint16 bank, sint16 program, ProgAtr *attributes);
+    uint32 spu_sequence_guest_data_entry(sint16 sequence, sint16 separation, uint8 value, SpuSequenceHandler read_delta);
+    uint32 spu_sequence_guest_set_pitch(sint16 sequence, sint16 bank, sint16 program, uint16 bend);
+    uint32 spu_sequence_guest_pitch_bend(sint16 sequence, sint16 separation, SpuSequencePitchSet set_pitch, SpuSequenceHandler read_delta);
+    sint16 spu_sequence_guest_get_vag_atr(sint16 bank, sint16 program, sint16 tone, VagAtr *attributes);
+    sint16 spu_sequence_guest_set_vag_atr(sint16 bank, sint16 program, sint16 tone, const VagAtr *attributes);
+    uint32 spu_sequence_guest_nrpn_attr(uint8 attribute, sint16 bank, sint16 program, sint16 tone, VagAtr attributes, uint8 value, SpuSequenceReverbEnable set_reverb);
+    uint32 spu_sequence_guest_stop(sint16 sequence, sint16 separation, SpuSequencePackedHandler key_off);
+
     extern SpuToneCommand spu_tone_commands[20];
     extern SpuSequenceHandlers spu_sequence_handlers;
 
@@ -492,7 +514,7 @@ extern "C"
     typedef uint32 (*SpuSequenceEventCallback)(uint32 sequence, uint32 track, uint32 value);
     typedef uint32 (*SpuSequencePairCallback)(uint32 sequence, uint32 track);
     typedef void (*SpuSequenceMarkCallback)(sint16 sequence, sint16 track, sint16 value);
-    typedef void (*SpuSequenceVabCallback)(sint16 sequence, sint16 track, sint16 program, VagAtr attributes, sint16 tone, uint8 value);
+    typedef void (*SpuSequenceVabCallback)(sint16 bank, sint16 program, sint16 tone, VagAtr attributes, sint16 command, uint8 value);
 
     typedef struct SpuSequenceCallbacks
     {
@@ -515,9 +537,11 @@ extern "C"
         SpuSequencePairCallback reset_all;
         SpuSequenceVabCallback attributes[20];
         SpuSequenceMarkCallback marks[32][16];
+        SpuSequencePackedHandler sequence_key_off;
     } SpuSequenceCallbacks;
 
     SpuSequenceCallbacks *spu_sequence_callbacks(void);
+    void spu_sequence_set_mark_callback(sint16 sequence, sint16 track, SpuSequenceMarkCallback callback);
     void spu_sequence_clear_marks(void);
     uint32 spu_sequence_dispatch_note(uint32 sequence, uint32 track, uint32 note, uint32 velocity);
     uint32 spu_sequence_dispatch_program(uint32 sequence, uint32 track, uint32 program);
@@ -539,16 +563,52 @@ extern "C"
         uint32 phase;
     } SpuSequenceClock;
 
+    typedef struct SpuSequenceGuestClockBinding
+    {
+        uint32 manual, mode, rate;
+    } SpuSequenceGuestClockBinding;
+
+    uint32 spu_sequence_guest_tick_mode(const SpuSequenceGuestClockBinding *binding, uint32 mode, uint32 video);
+
+    typedef struct SpuSequenceGuestTableBinding
+    {
+        uint32 sequences, separations, table, opened_mask;
+    } SpuSequenceGuestTableBinding;
+
+    uint32 spu_sequence_guest_set_table(const SpuSequenceGuestTableBinding *binding, uint32 workspace, sint16 sequences, sint16 separations);
+    uint32 spu_voice_key_on_guest(uint32 bank_program, uint32 note_fine, uint16 left, uint16 right);
+    sint32 spu_voice_set_adsr_guest(uint16 voice, sint16 bank, sint16 program, sint16 note, uint16 adsr1, uint16 adsr2);
+    sint32 spu_voice_key_off_guest(uint16 voice, uint32 busy);
+    uint32 spu_sequence_guest_playback_latch(sint16 sequence, sint16 separation);
+    uint32 spu_sequence_guest_request_pause(sint16 sequence, sint16 separation);
+    uint32 spu_sequence_guest_replay_mode(sint16 sequence, sint16 separation);
+    uint32 spu_sequence_guest_pause(sint16 sequence, sint16 separation, SpuSequencePackedHandler key_off);
+    uint32 spu_sequence_guest_close(const SpuSequenceGuestTableBinding *binding, sint16 sequence, SpuSequenceVolumeSet set_volume, SpuSequencePackedHandler key_off);
+    uint32 spu_sequence_guest_set_crescendo(sint16 sequence, sint16 separation, sint16 amount, uint32 duration);
+    uint32 spu_sequence_guest_crescendo(sint16 sequence, sint16 separation, SpuSequenceVolumeSet set_volume);
+
+    typedef struct SpuSequenceGuestOpenBinding
+    {
+        uint32 opened_mask, rate;
+        SpuSequenceHandler read_delta;
+        void (*publish_callbacks)(void);
+        void (*error)(uint32 reason);
+    } SpuSequenceGuestOpenBinding;
+
+    uint32 spu_sequence_guest_open(const SpuSequenceGuestOpenBinding *binding, uint32 data, sint16 bank);
+
     uint32 spu_sequence_scheduler_set_table(SpuSequenceScheduler *scheduler, SpuSequenceSchedulerTrack *table, sint16 sequences, sint16 separations);
     uint32 spu_sequence_scheduler_play_tick(SpuSequenceScheduler *scheduler, sint16 sequence, sint16 separation, SpuSequenceHandler read_event);
     uint32 spu_sequence_scheduler_crescendo(SpuSequenceScheduler *scheduler, sint16 sequence, sint16 separation, SpuSequenceVolumeGet get_volume, SpuSequenceVolumeSet set_volume);
     uint32 spu_sequence_scheduler_decrescendo(SpuSequenceScheduler *scheduler, sint16 sequence, sint16 separation, SpuSequenceVolumeGet get_volume, SpuSequenceVolumeSet set_volume);
     void spu_sequence_scheduler_tempo_ramp(SpuSequenceScheduler *scheduler, sint16 sequence, sint16 separation);
+    uint32 spu_sequence_clock_tick_mode(SpuSequenceClock *clock, uint32 *rate, uint32 mode, uint32 video);
     uint32 spu_sequence_scheduler_tick_mode(SpuSequenceScheduler *scheduler, SpuSequenceClock *clock, uint32 mode, uint32 video);
 
     uint32 spu_sequence_scheduler_initialize_track(SpuSequenceScheduler *scheduler, sint16 sequence, sint16 bank, const uint8 *data, SpuSequenceHandler read_delta);
     uint32 spu_sequence_scheduler_open(SpuSequenceScheduler *scheduler, const uint8 *sequence, uint32 bytes, sint16 bank, SpuSequenceInitialize initialize, SpuSequenceHandlers *handlers, const SpuSequenceHandlers *default_handlers, SpuToneCommand *commands, const SpuToneCommand *default_commands);
     uint32 spu_sequence_scheduler_initialize(SpuSequenceScheduler *scheduler, SpuSequenceVmInitialize initialize_voices);
+    sint32 spu_sequence_guest_reset_registers(uint32 voice_preset, uint32 common_preset);
     void spu_sequence_scheduler_irq0(SpuSequenceClock *clock);
     void spu_sequence_scheduler_half_rate(SpuSequenceClock *clock);
     void spu_sequence_scheduler_stop_timer(SpuSequenceClock *clock);
@@ -566,6 +626,8 @@ extern "C"
     void SsSeqClose(sint16 sequence);
     uint32 spu_sequence_vm_get_sequence_volume(SpuSequenceScheduler *scheduler, sint16 handle, uint16 *left, uint16 *right);
     uint32 spu_sequence_vm_sequence_key_off(sint16 sequence);
+    uint32 spu_sequence_vm_sequence_key_off_protected(sint16 sequence);
+    uint32 spu_sequence_vm_set_track_volume(sint16 sequence_track, sint16 left, sint16 right);
     uint32 spu_sequence_vm_set_volume(SpuSequenceScheduler *scheduler, sint16 sequence, sint16 bank, sint16 program, uint16 volume, uint16 pan);
     uint32 spu_sequence_vm_key_off_now(void);
     uint32 spu_sequence_vm_noise_voice(uint32 mode, uint32 voices);
@@ -588,7 +650,7 @@ extern "C"
 
     uint32 spu_sequence_vm_flush(void);
     uint32 spu_sequence_vm_initialize(uint8 voices);
-#if defined(XPORT_SPU_VM_ACTIVE_MASK_PSYQ43) && XPORT_SPU_VM_ACTIVE_MASK_PSYQ43
+#if defined(XPORT_NATIVE_VM) && XPORT_NATIVE_VM
     uint32 spu_sequence_vm_initialize_phase(uint8 voices);
 #endif
     uint32 spu_sequence_vm_key_on(SpuSequenceScheduler *scheduler, sint16 sequence, sint16 bank, sint16 program, uint16 note, uint16 velocity, uint16 pan);
@@ -612,6 +674,11 @@ extern "C"
 
     SpuSequenceClock *spu_sequence_clock(void);
     void spu_sequence_set_tick_mode(sint32 mode);
+    uint32 spu_sequence_select_tick_mode(uint32 mode, uint32 video);
+    sint32 spu_sequence_reset_registers(void);
+    sint32 spu_sequence_pump_tracks(const SpuSequencePumpOps *ops);
+    void spu_sequence_track_resume(sint16 sequence, sint16 track);
+    void spu_sequence_track_tempo_step(sint16 sequence, sint16 track);
     void spu_sequence_start_timer(uint32 vblank_counter);
     void spu_sequence_stop_timer(void);
 
@@ -627,6 +694,18 @@ extern "C"
     SpuSequenceManager *spu_sequence_manager(void);
     SpuSequenceTrack *spu_sequence_track(sint16 sequence, sint16 track);
     void spu_sequence_reset(void);
+    uint32 spu_sequence_set_table(sint16 sequences, sint16 tracks);
+    uint32 spu_sequence_close(sint16 sequence, SpuSequenceVolumeSet set_volume, SpuSequencePackedHandler key_off);
+
+    typedef struct SpuSequenceOpenCallbacks
+    {
+        void (*publish)(void);
+        void (*error)(uint32 reason);
+    } SpuSequenceOpenCallbacks;
+
+    uint32 spu_sequence_open(const uint8 *data, uint32 size, sint16 bank, const SpuSequenceOpenCallbacks *callbacks);
+    sint32 spu_sequence_sep_initialize(sint16 sequence, sint16 track, sint16 bank, const uint8 *data, uint32 size, const SpuSequenceOpenCallbacks *callbacks);
+    uint32 spu_sequence_sep_open(const uint8 *data, uint32 size, sint16 bank, sint16 tracks, const SpuSequenceOpenCallbacks *callbacks);
 
     void spu_sequence_stream_init(uint32 sequences, uint32 tracks);
     SpuSequenceStream *spu_sequence_stream(sint16 sequence, sint16 track);
@@ -663,6 +742,45 @@ extern "C"
     sint32 spu_bind_vm_guest(const SpuVmGuestBinding *binding);
     void spu_vm_guest_binding(SpuVmGuestBinding *binding);
     void spu_voice_cache_binding(uint32 *values, uint32 *flags);
+
+    typedef struct SpuVmGuestFlushBinding
+    {
+        uint32 history_index, cleanup_disabled;
+        uint32 volume_callback, pitch_callback;
+        uint32 reverb_low, reverb_high, noise_low, noise_high;
+    } SpuVmGuestFlushBinding;
+
+    typedef uint32 (*SpuVmGuestMaskOperation)(sint32 mode, uint32 voices);
+    uint32 spu_sequence_guest_flush(const SpuVmGuestFlushBinding *flush, SpuVmGuestMaskOperation noise, SpuVmGuestMaskOperation reverb);
+
+    typedef struct SpuVmGuestInitializeBinding
+    {
+        uint32 heap_table, bank_count, cleanup_disabled;
+        uint32 reverb_low, reverb_high, noise_low, noise_high;
+    } SpuVmGuestInitializeBinding;
+
+    typedef struct SpuVmGuestInitializeOps
+    {
+        sint32 (*transfer_mode)(sint32 mode);
+        uint32 (*initialize_heap)(sint32 count, uint32 table);
+        uint32 (*flush)(void);
+    } SpuVmGuestInitializeOps;
+
+    uint32 spu_sequence_guest_all_key_off(void);
+    uint32 spu_sequence_guest_initialize(const SpuVmGuestInitializeBinding *initialize, sint8 voices, const SpuVmGuestInitializeOps *ops);
+
+    typedef struct SpuVabGuestOpenBinding
+    {
+        uint32 bank_count, body_addresses, body_sizes;
+    } SpuVabGuestOpenBinding;
+
+    typedef struct SpuVabGuestOpenOps
+    {
+        uint32 (*transfer_busy)(void);
+        sint32 (*transfer_mode)(sint32 mode);
+    } SpuVabGuestOpenOps;
+
+    sint32 spu_vab_open_head_guest(uint32 header, sint16 requested_bank, uint32 allocator, uint32 argument, const SpuVabGuestOpenBinding *open, const SpuVabGuestOpenOps *ops);
 
     typedef struct SpuHeapBinding
     {
@@ -763,6 +881,7 @@ extern "C"
     } SpuNativeTransferState;
 
     extern SpuNativeTransferState *const spu_native_transfer_state;
+    sint32 spu_set_native_transfer_dma_callback(PsxInterruptCallback callback);
 
     typedef struct SpuNativeTransferGuestBinding
     {
@@ -777,6 +896,7 @@ extern "C"
     } SpuNativeTransferGuestBinding;
 
     sint32 spu_bind_native_transfer_guest(const SpuNativeTransferGuestBinding *binding);
+    sint32 spu_bind_native_transfer_guest_dma(const SpuNativeTransferGuestBinding *binding, PsxInterruptCallback dma_complete);
 
     typedef struct SpuTransferBinding
     {
@@ -799,7 +919,15 @@ extern "C"
         uint32 (*guest_address)(void *context, const void *source);
         void *context;
         PsxInterruptCallback *native_completion_callback;
+        PsxInterruptCallback native_dma_complete;
     } SpuTransferBinding;
+
+    typedef struct SpuTransferGuestDmaBinding
+    {
+        uint32 port_pointer, direction, callback;
+    } SpuTransferGuestDmaBinding;
+
+    void spu_transfer_guest_dma(const SpuTransferGuestDmaBinding *binding, void (*dispatch)(uint32 target, uint32 argument));
 
     sint32 spu_bind_transfer(const SpuTransferBinding *binding);
     sint32 spu_clear_reverb_transfer(sint32 mode, const void *source, const SpuTransferBinding *binding, uint32 *direction);
@@ -847,6 +975,7 @@ extern "C"
     sint16 spu_vab_open_head_sticky(const uint8 *header, uint32 header_bytes, sint16 bank, uint32 body_address);
     sint16 spu_vab_open_head_allocated(const uint8 *header, uint32 header_bytes, sint16 bank);
     sint16 spu_vab_trans_body_native(const uint8 *body, uint32 body_bytes, sint16 bank);
+    sint16 spu_vab_trans_body_partly_native(const uint8 *body, uint32 body_bytes, sint16 bank);
     sint16 spu_vab_trans_body_with_dma_tail(const uint8 *body, uint32 body_bytes, uint32 source_capacity, sint16 bank);
     sint32 spu_vab_select_native(uint16 bank, sint16 program);
     uint32 spu_vab_set_program_volume(sint16 bank, sint16 program, uint8 value);

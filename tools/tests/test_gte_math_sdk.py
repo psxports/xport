@@ -31,7 +31,7 @@ class GteMathSdkTests(unittest.TestCase):
                      'xport_gte_read_data', 'xport_gte_read_flag',
                      'xport_gte_write_control', 'xport_gte_read_control',
                      'MulMatrix0', 'MulMatrix2', 'SetMulMatrix',
-                     'ApplyMatrixSV', 'ApplyMatrixLV', 'OuterProduct0', 'CompMatrix',
+                     'ApplyMatrixSV', 'ApplyMatrixLV', 'ApplyTransposeMatrixLV', 'OuterProduct0', 'CompMatrix',
                      'VectorNormal', 'VectorNormalS', 'VectorNormalSS',
                      'xport_gte_bind_normalization_profile', 'InitGeom'):
             collect(name)
@@ -156,6 +156,46 @@ int main(void)
     assert(ApplyMatrixLV(NULL, &lv_input, &lv_output.value) == &lv_output.value);
     assert(ApplyMatrixLV(&lv_identity, NULL, &lv_output.value) == &lv_output.value);
     assert(ApplyMatrixLV(&lv_identity, &lv_input, NULL) == NULL);
+
+    MATRIX transpose_matrix = {{{4096,8192,-4096},{0,4096,2048},{-4096,0,4096}}, {7,8,9}};
+    VECTOR transpose_input = {1,2,3,111}, transpose_output;
+    xport_gte_write_control(5, 987654);
+    xport_gte_write_data(0, 0x55555555);
+    assert(ApplyTransposeMatrixLV(&transpose_matrix, &transpose_input, &transpose_output) == &transpose_output);
+    assert(transpose_output.vx == -2 && transpose_output.vy == 4 && transpose_output.vz == 3);
+    assert(transpose_output.pad == 0 && transpose_input.pad == 111);
+    assert(xport_gte_read_control(0) == 0x00001000);
+    assert(xport_gte_read_control(1) == 0x2000F000);
+    assert(xport_gte_read_control(2) == 0x00001000);
+    assert(xport_gte_read_control(3) == 0x0800F000);
+    assert(xport_gte_read_control(4) == 4096 && xport_gte_read_control(5) == 987654);
+    assert(xport_gte_read_data(0) == 0x00020001 && xport_gte_read_data(1) == 3);
+    VECTOR transpose_alias = transpose_input;
+    ApplyTransposeMatrixLV(&transpose_matrix, &transpose_alias, &transpose_alias);
+    assert(memcmp(&transpose_alias, &transpose_output, sizeof(transpose_alias)) == 0);
+    MATRIX transpose_matrix_alias = transpose_matrix;
+    ApplyTransposeMatrixLV(&transpose_matrix_alias, &transpose_input, (VECTOR *)&transpose_matrix_alias);
+    assert(memcmp(&transpose_matrix_alias, &transpose_output, sizeof(VECTOR)) == 0);
+    MATRIX transpose_identity = {{{4096,0,0},{0,4096,0},{0,0,4096}}, {0,0,0}};
+    transpose_input.vx = -32769;
+    transpose_input.vy = 32768;
+    transpose_input.vz = 65535;
+    ApplyTransposeMatrixLV(&transpose_identity, &transpose_input, &transpose_output);
+    assert(transpose_output.vx == -32769 && transpose_output.vy == 32768 && transpose_output.vz == 65535);
+    assert(xport_gte_read_data(0) == 0x0000FFFF && xport_gte_read_data(1) == 32767);
+    assert((sint32)xport_gte_read_data(9) == -1 && xport_gte_read_data(10) == 0);
+    assert(xport_gte_read_data(11) == 32767);
+    transpose_input.vx = 1073741824;
+    transpose_input.vy = (sint32)0x80000000;
+    transpose_input.vz = -1073741824;
+    ApplyTransposeMatrixLV(&transpose_identity, &transpose_input, &transpose_output);
+    assert(transpose_output.vx == -1073741824 && transpose_output.vy == 0 && transpose_output.vz == -1073741824);
+    assert(xport_gte_read_data(0) == 0 && xport_gte_read_data(1) == 0);
+    PsxGteSnapshot transpose_before_null = gte;
+    assert(ApplyTransposeMatrixLV(NULL, &transpose_input, &transpose_output) == &transpose_output);
+    assert(ApplyTransposeMatrixLV(&transpose_identity, NULL, &transpose_output) == &transpose_output);
+    assert(ApplyTransposeMatrixLV(&transpose_identity, &transpose_input, NULL) == NULL);
+    assert(memcmp(&gte, &transpose_before_null, sizeof(gte)) == 0);
 
     sint16 profile[512] = {0};
     profile[0] = 4046;

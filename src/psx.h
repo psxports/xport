@@ -114,6 +114,7 @@ extern "C"
     uint32 __mulsf3PSX(uint32 left, uint32 right);
     uint64 psx_double_bits(double value);
     double psx_double_value(uint64 bits);
+    sint32 __gtdf2PSX(uint64 left, uint64 right);
     uint64 __adddf3PSX(uint64 left, uint64 right);
     uint64 __muldf3PSX(uint64 left, uint64 right);
     uint64 __divdf3PSX(uint64 left, uint64 right);
@@ -422,6 +423,8 @@ extern "C"
         typedef sint32 (*PsxFormatArgumentReader)(void *context, PsxFormatArgumentKind kind, PsxFormatArgument *argument);
 
         uint32 psx_format_arguments(XportMemoryRef destination, XportMemoryRef format, XportMemoryRef defaults, PsxFormatArgumentReader read_argument, void *context);
+        uint32 psx_format_arguments_bounded(XportMemoryRef destination, uint32 capacity, XportMemoryRef format, XportMemoryRef defaults, PsxFormatArgumentReader read_argument, void *context);
+        uint32 psx_format_arguments_count(XportMemoryRef format, XportMemoryRef defaults, PsxFormatArgumentReader read_argument, void *context);
 
 /* PsyQ LIBETC offsets are 32-bit words in the single shared scratchpad */
 #define getScratchAddr(offset) (&SCRATCHPAD[(uint32)(offset)])
@@ -470,6 +473,7 @@ extern "C"
         void psx_native_set_vblank_present(sint32 enabled);
         void psx_native_poll_events(void);
         sint32 psx_vblank_failed(void);
+        sint32 psx_vblank_bind_host_counter(uint32 *counter);
         sint32 psx_vblank_bind_native_counter(uint32 counter);
         sint32 psx_vblank_bind_guest(uint32 counter, uint32 callbacks, PsxGuestCallback dispatch, void *context);
         sint32 psx_vsync_bind_sdk(uint32 last_counter, uint32 last_vblank, PsxVsyncSample sample, void *context, uint32 wait_budget);
@@ -1142,6 +1146,7 @@ extern "C"
         void AddPrims(void *ot, void *first, void *last);
         VECTOR *ApplyMatrix(MATRIX *matrix, SVECTOR *input, VECTOR *output);
         VECTOR *ApplyMatrixLV(MATRIX *matrix, VECTOR *input, VECTOR *output);
+        VECTOR *ApplyTransposeMatrixLV(MATRIX *matrix, VECTOR *input, VECTOR *output);
         VECTOR *ApplyRotMatrix(SVECTOR *input, VECTOR *output);
         VECTOR *ApplyRotMatrixLV(const VECTOR *source, VECTOR *destination);
         uint32 ApplyRotMatrixLVPSX(uint32 source, uint32 destination);
@@ -1172,6 +1177,7 @@ extern "C"
         sint32 rcos(sint32 a);
         sint32 rsin(sint32 a);
         uint32 SquareRoot0(sint32 input);
+        uint32 SquareRoot0Unsigned(uint32 input);
         uint32 SquareRoot0WithNegativeTable(uint32 input, const sint16 negative[192]);
         uint32 SquareRoot0PSX(uint32 input, uint32 table_address);
         uint32 SquareRoot12(sint32 input);
@@ -1222,6 +1228,38 @@ extern "C"
         uint32 *GsTMDfastF3GL(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 scratch);
         void gs_subdivision_midpoint(uint32 destination, uint32 left, uint32 right);
         void gs_set_subdivision_controls(sint32 distance, sint16 width, sint16 height);
+
+        typedef struct RCPOLY_VERTEX
+        {
+            SVECTOR position;
+            UV uv;
+            RGBC color;
+            XY screen;
+            uint32 depth;
+        } RCPOLY_VERTEX;
+
+        typedef struct RCPOLY_NODE
+        {
+            RCPOLY_VERTEX midpoint[3];
+            RCPOLY_VERTEX *source[3];
+        } RCPOLY_NODE;
+
+        typedef struct RCPOLY_INPUT
+        {
+            uint32 depth, width, height;
+            uint16 clut, page;
+            RGBC flat;
+        } RCPOLY_INPUT;
+
+        typedef enum RCPOLY_KIND
+        {
+            RCPOLY_F3,
+            RCPOLY_FT3,
+            RCPOLY_G3,
+            RCPOLY_GT3
+        } RCPOLY_KIND;
+
+        uint32 *RCpolyNative(uint32 *work, const RCPOLY_INPUT *input, RCPOLY_VERTEX vertices[3], RCPOLY_NODE *nodes, size_t node_count, uint32 *ordering_slot, RCPOLY_KIND kind);
         uint32 *RCpolyF3(uint32 *work, uint32 scratch, uint32 *ordering_slot);
         uint32 *RCpolyFT3(uint32 *work, uint32 scratch, uint32 *ordering_slot);
         uint32 *RCpolyG3(uint32 *work, uint32 scratch, uint32 *ordering_slot);
@@ -1275,11 +1313,34 @@ extern "C"
         void GsMapModelingData(uint32 model);
         void GsLinkObject4(uint32 model, uint32 object, uint32 index);
         void GsClearOt(uint32 offset, uint32 point, void *ordering_table);
+
+        typedef struct GsNativeOT
+        {
+            uint32 *org;
+            uint32 count;
+            uint32 offset;
+            uint32 point;
+            uint32 *tag;
+        } GsNativeOT;
+
+        void GsClearOtNative(uint32 offset, uint32 point, GsNativeOT *ordering_table);
+        GsNativeOT *GsSortOtNative(const GsNativeOT *source, GsNativeOT *destination);
         void gs_set_display_screen(const PSX_RECT *screen);
+        DISPENV *gs_initialize_display_environment(uint32 width, uint32 height, uint32 mode, uint32 dither, uint32 rgb24);
         DISPENV *gs_initialize_display_phase(uint32 width, uint32 height, uint32 mode, uint32 dither, uint32 rgb24, uint32 reset_graph);
+        sint32 gs_initialize_viewport_phase(uint32 width, uint32 height);
+        void gs_initialize_graphics_phase(uint32 width, uint32 height);
+        sint32 GsInitGraph2(uint16 width, uint16 height, uint32 mode, uint8 dither, uint16 rgb24);
+        DISPENV *gs_publish_display_buffer(void);
+        void gs_finish_display_swap(void);
         void GsInitGraph(uint32 width, uint32 height, uint32 mode, uint32 dither, uint32 rgb24);
         void GsDefDispBuff(uint32 x0, uint32 y0, uint32 x1, uint32 y1);
         sint32 GsInit3D(void);
+        const DRAWENV *gs_get_draw_environment(void);
+        void gs_get_buffer_origin(uint32 page, sint16 origin[2]);
+        void gs_get_screen_offset(sint16 offset[2]);
+        DRAWENV *GsSetDrawBuffClip(void);
+        sint16 *gs_projection_center(void);
         void GsSetOrign(sint16 x, sint16 y);
         void GsSetClip2D(const PSX_RECT *rectangle);
         void GsSetFarClip(uint32 distance);
@@ -1288,18 +1349,84 @@ extern "C"
         void GsSortClear(uint8 red, uint8 green, uint8 blue, void *ordering_table);
         void GsSortClearNative(uint8 red, uint8 green, uint8 blue, uint32 *ordering_tail);
         void GsSortBoxFill(const void *box, void *ordering_table, uint32 priority);
+        void GsSortBoxFillNative(const void *box, const GsNativeOT *ordering_table, uint16 priority);
         void GsSortFastSprite(const void *sprite, void *ordering_table, uint32 priority);
         void GsSortSprite(const void *sprite, void *ordering_table, uint32 priority);
+
+        // pointer-free PsyQ sprite descriptor shared by native sorters
+        typedef struct GsSPRITE
+        {
+            uint32 attribute;
+            sint16 x, y;
+            uint16 w, h, tpage;
+            uint8 u, v;
+            sint16 cx, cy;
+            uint8 r, g, b;
+            sint16 mx, my;
+            sint16 scalex, scaley;
+            sint32 rotate;
+        } GsSPRITE;
+
+        void GsSortFastSpriteNative(const GsSPRITE *sprite, const GsNativeOT *ordering_table, uint16 priority);
+        void GsSortSpriteNative(const GsSPRITE *sprite, const GsNativeOT *ordering_table, uint16 priority);
+
+        typedef struct GsGLINE
+        {
+            uint32 attribute;
+            sint16 x0, y0, x1, y1;
+            uint8 r0, g0, b0, r1, g1, b1;
+        } GsGLINE;
+
+        void GsSortGLineNative(const GsGLINE *line, const GsNativeOT *ordering_table, uint16 priority);
+
+        typedef struct GsSpriteGuestBinding
+        {
+            uint32 world, screen_offsets, work_cursor;
+        } GsSpriteGuestBinding;
+
+        void GsSortSpriteGuest(const GsSpriteGuestBinding *binding, uint32 sprite, uint32 ordering_table, uint16 priority);
+        void GsSortBoxFillGuest(const GsSpriteGuestBinding *binding, const void *box, uint32 ordering_table, uint16 priority);
+
+        typedef struct GsCOORDINATE2
+        {
+            uint32 flg;
+            MATRIX coord;
+            MATRIX workm;
+            uint32 param;
+            struct GsCOORDINATE2 *super;
+            struct GsCOORDINATE2 *sub;
+        } GsCOORDINATE2;
+
+        typedef struct GsFOGPARAM
+        {
+            sint16 dqa;
+            uint32 dqb;
+            uint8 r, g, b;
+        } GsFOGPARAM;
+
+        typedef struct GsVIEW2
+        {
+            MATRIX view;
+            GsCOORDINATE2 *super;
+        } GsVIEW2;
+
+        void GsInitCoordinate2(GsCOORDINATE2 *parent, GsCOORDINATE2 *output);
+        void GsGetLw(GsCOORDINATE2 *coordinate, MATRIX *world);
+        sint32 GsSetView2(const GsVIEW2 *view);
         void GsGetLs(uint32 coordinate, MATRIX *screen);
         void GsGetLws(uint32 coordinate, MATRIX *world, MATRIX *screen);
+        MATRIX *gs_get_view_matrix(void);
         void gs_get_screen_matrix(MATRIX *matrix);
         sint32 GsSetRefView2(uint32 view);
         void GsSetLightMode(sint32 mode);
         void gs_sort_object4(uint32 object, uint32 ordering_table, uint32 shift, uint32 scratch);
         void gte_bind_gs_light_matrices(MATRIX *directions, MATRIX *colors);
+        MATRIX *gs_get_light_directions(void);
         void GsSetLightMatrix(const MATRIX *matrix);
         void GsSetDrawBuffOffset(void);
         void gs_initialize_geometry_phase(void);
+        void gs_initialize_matrix_phase(uint32 width, uint32 height);
+        void gs_advance_frame(void);
         void GsSetLightMatrix2(MATRIX *matrix);
         void gs_set_color_matrix(MATRIX *matrix);
         void GsSetAmbient(sint32 red, sint32 green, sint32 blue);
@@ -1476,6 +1603,8 @@ extern "C"
         void psx_interrupt_raise(uint32 interrupt);
         MATRIX *RotMatrix(SVECTOR *rotation, MATRIX *matrix);
         MATRIX *gte_rot_matrix_scalar(SVECTOR *rotation, MATRIX *matrix);
+        /* build the scalar YXZ rotation without touching GTE state */
+        sint16 *gte_rot_matrix_yxz_scalar(const sint16 rotation[3], sint16 matrix[9]);
         MATRIX *RotMatrixX(sint32 angle, MATRIX *matrix);
         MATRIX *RotMatrixY(sint32 angle, MATRIX *matrix);
         MATRIX *RotMatrixZ(sint32 rotation, MATRIX *matrix);
@@ -1653,6 +1782,7 @@ extern "C"
         void xport_libsnd_bind_sequence_mark_table(uint32 table_address);
         uint32 _SsReadDeltaValue(sint16 sequence, sint16 separation);
         uint32 _SsSeqGetEof(sint16 sequence, sint16 separation, uint32 event);
+        uint32 _SsSndNextSep(sint16 sequence, sint16 separation);
         sint32 SsUtSetDetVVol(uint16 voice, sint16 left, sint16 right);
         sint32 SsVoiceCheck(uint32 voice, sint32 bank_program, sint16 note);
         uint32 SsVoKeyOn(uint32 bank_program, uint32 note_fine, uint16 left, uint16 right);
@@ -1684,6 +1814,7 @@ extern "C"
         PsxInterruptCallback DMACallback(uint32 channel, PsxInterruptCallback callback);
 
         PsxInterruptCallback setIntrDMA(uint32 channel, PsxInterruptCallback callback);
+        uint32 DMACallbackGuest(uint32 channel, uint32 storage, uint32 callback, PsxInterruptCallback dispatch);
         PsxInterruptCallback psx_dma_callback_native(uint32 channel);
         typedef uint32 (*CdGuestCallback)(uint32 event, uint32 response);
 
@@ -1715,6 +1846,7 @@ extern "C"
         sint32 CdReadSync(sint32 mode, uint8 *result);
         sint32 CdPosToInt(CdlLOC *position);
         uint32 CdReadyCallbackPSX(uint32 callback);
+        uint32 DsReadyCallbackPSX(uint32 storage, uint32 callback);
         uint32 CdSyncCallbackPSX(uint32 callback);
         void SpuGetCommonAttr(SpuCommonAttr *attr);
         void SpuGetVoiceAttr(SpuVoiceAttr *attr);
@@ -1835,6 +1967,8 @@ extern "C"
     sint32 StartRCnt(uint32 counter);
     void psx_root_counter_bind(uint32 control_slot, uint32 mask_table);
     void psx_native_bus_bind(void);
+    void psx_native_irq_spu_bus_bind(void);
+    uint32 InterruptCallbackGuest(sint32 interrupt, uint32 storage, uint32 enabled_mask, uint32 callback, PsxInterruptCallback dispatch);
     void psx_root_counter_bind_clock(PsxRootClockSample sample, void *context);
     void psx_root_counter_poll(void);
 

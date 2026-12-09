@@ -38,6 +38,7 @@ extern "C"
     uint32 mdec_psyq_status(void);
 
     sint32 DecDCTvlc(uint32 *bs, uint32 *buf);
+    sint32 mdec_vlc_decode_span(const uint32 *source, uint32 source_bytes, uint32 *destination, uint32 destination_words, const uint16 *table);
 #if MDEC_CUSTOM
     sint32 DecDCTvlc2(uint32 *bs, uint32 *buf, DECDCTTAB table);
 #endif

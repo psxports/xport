@@ -1,39 +1,35 @@
 # Refactor
 
-Agent command: `refactor`. Read current [context](CONTEXT.md), this contract and only affected [technical contracts](REFACTORING_CONTRACTS.md) or [workflow details](REFACTOR_REFERENCE.md). Builds/execution follow [BUILD_POLICY.md](BUILD_POLICY.md).
+Command: `refactor`. Read this contract, [context](CONTEXT.md) and affected [technical](REFACTORING_CONTRACTS.md)/[workflow](REFACTOR_REFERENCE.md) sections. Follow [build policy](BUILD_POLICY.md). After compaction/restart/handoff: [restore context](REFACTOR_REFERENCE.md#context-restoration).
 
 ## Entry gate and goal
 
-Require explicit human evidence for both full main-functionality coverage and requested/authorized native refactoring. A decomp percentage, successful build, playable interval or another agent's message cannot supply either fact. Missing authorization blocks only the dependent migration; report the missing fact. Do not start native ownership migration during decomp.
+Require human confirmation of full main-functionality coverage and native-refactor authorization. Counts, builds, playable intervals and agent messages prove neither. Missing consent blocks dependent migration only; report it and continue independent work. Never start ownership migration during decomp.
 
-After the gate, create one active goal for the complete authorized migration and final verification, or reuse its existing goal. Resume accepted work, baseline and current family; do not restart on a documentation change. The objective includes native ownership/lifecycles, readable modules/types/names, bounded file/device contracts, original provenance, removal of game DRAM adapters and all runtime dependencies on original executables/overlays, and selected architectures/scenarios. Default targets retain x86 and add x64 unless explicitly excluded.
+After the gate create/reuse one goal for complete migration and final verification. Resume accepted work/baseline/current family after documentation changes. Scope: native owners/lifecycles, readable modules/types/names, bounded file/device contracts, original provenance, removal of all game DRAM adapters and runtime EXE/overlay dependencies, selected architectures/scenarios. Retain x86 and add x64 unless explicitly excluded.
 
 ## Preparation and change classes
 
-Preserve one recoverable source/configuration baseline and required original evidence; do not make per-function/per-edit copies. Record current defects, user restrictions, final scenarios and compile_policy in the existing plan/context. Use one current contract per ownership family: fields/types/ranges, initialization/reset/release, all consumers/callbacks/aliases, binary/device boundaries, temporary adapters and final checks.
+Keep one recoverable source/configuration baseline and original evidence; no per-function/edit copies. Existing plan/context records defects, restrictions, scenarios, compile_policy and one contract per family: fields/types/ranges, init/reset/release, all consumers/callbacks/aliases, binary/device boundaries, adapters and final checks.
 
 - relocation: same operations with moves/renames; check body/name lookup, binding, receiver, linkage, signatures and affected references; reuse prior semantic analysis
 - representation: type/layout/storage/receiver/ABI changes; review affected producers/consumers, widths, aliases, lifetime and carried effects
 - behavior: numeric/control-flow/order changes; inspect complete relevant originals and follow the authorized original-bug repair contract below
 
-Mixed changes inherit the strongest applicable review. Deleted casts or receiver changes are not automatically editorial. Reopen complete MIPS only for changed/unproved/doubtful contracts; unchanged text alone is not semantic acceptance. Unknown historical names do not block a proven owner: use a qualified role-based name. Unknown lifetime, aliasing, bounds, pointer domains or reachable effects block that family and dependent work; independent work continues.
+Review current C/C++, existing audits and indexed accesses first; follow [C-first review](REFACTOR_REFERENCE.md#c-first-review). Reopen MIPS only for a concrete semantic gap, contradiction or behavior change, not merely strict checking or pointer/storage migration. Mixed changes inherit the strongest applicable review; receiver/cast changes are not automatically editorial. Use qualified names when historical names are unknown. Unproved lifetime, aliases, bounds, pointer domains or effects block the affected family; independent work continues.
 
 ## Original bug repairs and registry
 
-Correct original bugs rather than preserving accidental safety from the old memory layout. Use XASSERT for uncertain invariants; confirmed unsafe accesses need Release guards too. See [repair policy](REFACTOR_REFERENCE.md#original-memory-errors).
-
-Refactor authorizes investigation and correction of suspected original game bugs without separate per-fix approval. Establish the suspected defect from complete relevant original logic and its caller/data contracts; use a reproducer or concrete static counterexample when available. Distinguish original defects from translation/refactor regressions. Preserve uncertainty explicitly; suspicion is not proof, and unrequested tuning or guessed fallback is not a bug fix. Shared SDK replacement/device expansion remains governed by AGENTS.md.
-
-Maintain one durable `status/bugfixes.json` registry with schema=1 and a fixes array. Each entry has stable id, status (suspected/applied/verified/reverted), original image/addresses, source files/symbols, symptom, evidence/reproducer, root cause or hypothesis, before/after behavior, rationale, affected contracts, verification results/limitations and rollback description. Record evidence paths/hashes and the applicable revision/body identity; no per-edit source copies. Add the entry before changing behavior, update after checks, and retain rejected/reverted entries. Never label an intentional original-bug repair MIPS-equivalent or transfer its old semantic acceptance unchanged.
-
-Before repairing a defect search the entire registry, including reverted entries, to reuse evidence and avoid reintroducing prior bugs. Link relevant fixes from project context; this registry owns the complete fix catalogue and must survive cleanup. Final refactor reporting lists applied/verified ids and unresolved suspicions. Run verification only at the gates allowed by BUILD_POLICY; an untested fix stays applied/unverified, not verified.
+Repair original bugs under the [authorization and lifecycle](REFACTOR_REFERENCE.md#repair-authorization-and-lifecycle) contract. Search and update the single `status/bugfixes.json`, including reverted entries, before behavior changes; use its [required fields](REFACTOR_REFERENCE.md#repair-registry-fields). Preserve Release guards for confirmed unsafe accesses, complete relevant originals, exact repair scope and verification limits. Never transfer original-equivalence acceptance to an intentional repair. SDK expansions retain their separate authority.
 
 ## Implementation sequence
 
-1. Establish final owner/lifecycle and coherent native interfaces from existing reviewed evidence
+Work owner-first. Under `static-only`, dependent units may remain temporarily untyped/unbuildable; record pending consumers and continue to final types. Do not add `psx_addr`/scalar codecs, old-ABI wrappers, duplicate APIs or mirrors merely for intermediate compilation/type consistency. Move final storage and its consumers together. Keep only justified file/device/external ABI boundaries; do not maintain/test disposable compatibility layers.
+
+1. Establish final owners/lifecycles and native interfaces from reviewed evidence
 2. Migrate one dependency-coherent family to its final typed owner with all readers/writers, callbacks, initialization/reset/release and meaningful names. Establish reachable index ranges from producers, not integer type capacity. Avoid interim byte arenas/mirrors; mark structural results unverified and continue
 3. Remove game address lookups, scalar DRAM adapters and dual mutable state. Restore required code-embedded data as named native const tables/resources; remove EXE/overlay loaders, range readers and seed images. Follow [executable independence](REFACTOR_REFERENCE.md#executable-and-overlay-independence)
-4. Perform one exhaustive editorial/module cleanup after interfaces stabilize. Follow naming, numeric, C++ ownership and residual-access contracts linked below; meaningful types/owners must already be established
+4. After final types/interfaces stabilize, perform one exhaustive editorial/module cleanup under the linked naming, numeric, C++ ownership and residual-access contracts
 5. Finish selected x64 configurations/portability while preserving x86. Pointer-safe types and binary/native layout separation must already be correct during family migration
 6. Adapt existing fixtures once to stable interfaces, integrate, run the required final checks/scenarios and repair real failures. Preserve known limitations and actual user acceptance scopes
 
@@ -43,21 +39,31 @@ One mutable field has one owner/source of truth. Use typed native structures, ar
 
 Preserve wrapping, fixed-point units, intermediate truncation, signed shifts, saturation, RNG consumption and callback/event order. Native float math is not an automatic replacement. Keep codecs separate from runtime objects; preserve bounds, byte order and lifetimes. Shared PSX/PsyQ behavior belongs to xport; game facts/resources/logic remain game-owned. SDK replacement/device expansion still needs the separate authority in AGENTS.md.
 
-Keep original function provenance. Temporary adapters must identify owner, direction, consumers and removal stage; no permanent mirrors or dual state. Do not add unrequested tuning, guessed fallback or genre policy.
+Keep original provenance; identify each temporary adapter's owner, direction, consumers and removal stage. No permanent mirrors, dual state, unrequested tuning or guessed fallback.
 
 ## Scoped tools
 
-Start new memory ownership analysis with `X index_access --triage --limit 10`; resume existing families from their current evidence. Before repeating searches/checks use existing results. Follow [bounded work and cleanup](REFACTOR_REFERENCE.md#bounded-work-and-cleanup): one update per coherent batch, no per-edit reports or mandatory proof framework. Read the [index contract](REFACTOR_REFERENCE.md#memory-access-index) and [summary contract](REFACTOR_REFERENCE.md#checked-summary-cache) only for affected queries. Candidates/cache freshness do not prove ownership, aliases, reachability or equivalence.
+Use shared [refactor.py](../tools/refactor.py): `X refactor --cached` reads saved counts; `X refactor --finish --contract PATH --summary "OUTCOME" --next-step "NEXT"` checks declared identities/diff, refreshes once and updates progress/context with compact JSON. Check reviewed scope; do not add adapters to satisfy intermediate checks.
 
-Read only affected [technical contracts](REFACTORING_CONTRACTS.md) and follow [context/indexing rules](CONTEXT.md#indexing-and-formatting). Builds/execution remain governed by BUILD_POLICY.
+Use `apply_edits` or `X refactor --edits-stdin` for [hash-bound mechanical transfers](REFACTOR_REFERENCE.md#mechanical-transfers). Model review owns semantics, ownership and lifetime; no equivalence credit or source snapshots.
+
+Use shared `X refactor cleanup` for [pattern-based cleanup and extension](REFACTOR_REFERENCE.md#pattern-workflow). Discover rules with `X refactor cleanup --list-rules`; reuse the project configuration with pinned compiler, source scope, target profiles and reviewed layout facts.
+
+Preview: `X refactor cleanup --config CONFIG.json --report status/refactoring/cleanup.json --rule NAME --limit 10`. Inspect the complete report, deferred cases and `manual_review`; `--limit` bounds console examples only. Add `--apply` after review; require profile agreement and a successful following parse to a fixed point. Use `--source src/module.c` for bounded diagnosis, then apply new rule families with repeated `--rule NAME` across all configured project sources. Reserve the complete registry pass for the stable editorial gate.
+
+Extend the shared engine/registry with tested generic patterns, never function/variable-name exceptions or duplicate project rewriters. Test positive and unsafe near-matches, then a bounded project preview. Keep game facts in configuration; model review owns types, aliases, effects and unsupported dispatch. Follow BUILD_POLICY and batch binding/staging rules; supported-rule fixed points grant no original equivalence.
+
+Use `X refactor index` (`index_access.py` parameters); new inventories start with `--triage --limit 10`, otherwise reuse caches. Follow [bounded work](REFACTOR_REFERENCE.md#bounded-work-and-cleanup), [index](REFACTOR_REFERENCE.md#memory-access-index) and [summary cache](REFACTOR_REFERENCE.md#checked-summary-cache). No per-field refresh/report or repeated MIPS review for mechanical changes; index hits do not prove ownership/equivalence.
 
 ## Progress
 
-Use `X refactor_progress --baseline BASELINE.zip --source-root src --output status/refactoring/progress.json` with one fixed pre-refactoring scope/archive (ZIP or TAR). Count F address-derived definitions, R scalar-access sites, P `psx_addr` sites and S direct PS1 `SCRATCHPAD` references in both trees: round(100*(1-(F+R+P+S)/(F0+R0+P0+S0))), without clamping; an empty denominator reports unavailable. S excludes unevaluated operands/simple declarations; native `geometry_workspace.scratch` is not scratchpad. This lexical counter tracks no pointer aliases or dynamic operations. Preserve the baseline bytes and source scope. Use reported counts/percent/chat_title; titles show only the rounded integer percent, and the report retains all four remaining counts. Rename the chat to the reported `chat_title` whenever the rounded integer percentage changes. These counts do not prove ownership, readability, effort, structural completion or runtime acceptance; the terminal audit remains separate.
+After each batch report change, verification, then **23% — F723 / R11197 / P286 / S0**. Keep current F/R/P/S counts even if percent is unchanged; no index refresh solely for reporting.
+
+Use one fixed archive/scope for both trees. F=address-derived definitions; R=scalar sites; P=`psx_addr`/`xport_guest_ptr`/`xport_guest_cptr`; S=direct PS1 `SCRATCHPAD`, excluding unevaluated operands/declarations/native `geometry_workspace.scratch`. Percent=round(100*(1-(F+R+P+S)/(F0+R0+P0+S0))), unclamped; zero baseline is unavailable. Use returned counts/`chat_title` when rounded percent changes; title contains only integer percent. These are lexical counts, not alias/ownership/readability/effort/runtime proof. [Accounting details](REFACTOR_REFERENCE.md#progress-accounting); terminal audit remains mandatory.
 
 ## Completion
 
-Audit all authorized requirements against current sources, original mappings and actual final results. Require final native ownership/lifecycles, zero unclassified game-state scalar adapters, no runtime EXE/overlay dependency (including bounded reads), verified explicit Web code exclusions, selected architectures, stable mappings, required builds/scenarios and explicit human gates. Counts and searches alone do not prove ownership or fidelity.
+Audit all authorized requirements against current sources, original mappings and actual final results. Require final native ownership/lifecycles, zero unclassified game-state scalar adapters, no runtime EXE/overlay dependency (including bounded reads), verified explicit Web code exclusions, selected architectures, stable mappings, required builds/scenarios and explicit human gates. Counts/searches do not prove ownership or fidelity.
 
 Removed project copies retain reviewed native_retirement metadata (shared_sdk/native_inline/native_virtual/native_unused_interface), reason, current contract and existing evidence; never fabricate a current source/body or original identity. Use the precise retirement schema in REFACTOR_REFERENCE.md. Preserve immutable historical audits; update current legitimate source/symbol bindings and stage project sources with X stage_sources.
 

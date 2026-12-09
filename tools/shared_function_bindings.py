@@ -111,12 +111,76 @@ def bound(root, reference):
     return _decoded_bound(data)
 
 
+def prefix_origins(root, config, row, image, address, original):
+    """bind reviewed prefix tails and whole entries from one physical code span"""
+    from function_entry_bindings import reviewed_entries
+    from project_context import current_library_classification
+    entries = reviewed_entries(root, config)
+    identities = {(member['image'], member['address']) for member in row['origins']}
+    if (image, address) not in identities:
+        raise ValueError('Requested prefix origin is not declared')
+    path = (root / config.get('paths', {}).get('analysis_database', 'status/analysis.sqlite')).resolve()
+    db = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
+    db.row_factory = sqlite3.Row
+    common, prefixes, whole = None, 0, 0
+    try:
+        libraries = current_library_classification(root, config, db)
+        for member in row['origins']:
+            identity = member['image'], member['address']
+            function = db.execute('SELECT * FROM functions WHERE image=? AND address=?', identity).fetchone()
+            if identity in libraries or function is None or function['sha256'] != member['original_sha256']:
+                raise ValueError('Changed prefix original or SDK boundary')
+            if identity == (image, address) and function['sha256'] != original['sha256']:
+                raise ValueError('Requested prefix original hash differs')
+            chunks = [(r[0], r[1]) for r in db.execute('SELECT start,end FROM chunks WHERE image=? AND function=? ORDER BY start', identity)]
+            if chunks != [(identity[1], function['end'])]:
+                raise ValueError('Shared prefix origins require one contiguous code span')
+            entry = entries.get(identity)
+            if entry:
+                if (entry.get('kind') != 'code_prefix' or entry['original_sha256'] != function['sha256'] or
+                        entry['code_sha256'] != row['entry_code_sha256']):
+                    raise ValueError('Shared prefix entry contract differs')
+                native_entry = entry['native_entry']
+                prefixes += 1
+            else:
+                if function['sha256'] != row['entry_code_sha256']:
+                    raise ValueError('Whole shared entry differs from prefix code')
+                native_entry = identity[1]
+                whole += 1
+            im = db.execute('SELECT * FROM images WHERE id=?', (identity[0],)).fetchone()
+            if im is None:
+                raise ValueError('Missing shared prefix source image')
+            source = (root / im['source']).resolve()
+            if not source.is_relative_to(root):
+                raise ValueError('Shared prefix image leaves project')
+            raw = source.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != im['sha256'] or entry and entry['image_sha256'] != im['sha256']:
+                raise ValueError('Shared prefix image changed')
+            start = identity[1] - im['base'] + im['file_offset']
+            end = function['end'] - im['base'] + im['file_offset']
+            first = native_entry - im['base'] + im['file_offset']
+            if first < im['file_offset'] or first > start or end > len(raw):
+                raise ValueError('Shared prefix code leaves mapped image')
+            if (hashlib.sha256(raw[start:end]).hexdigest() != function['sha256'] or
+                    hashlib.sha256(raw[first:end]).hexdigest() != row['entry_code_sha256']):
+                raise ValueError('Shared prefix code bytes differ')
+            layout = im['sha256'], im['base'], im['file_offset'], native_entry, end - first
+            if common is not None and common != layout:
+                raise ValueError('Shared prefix origins require the same physical code mapping')
+            common = layout
+        if not prefixes or not whole:
+            raise ValueError('Shared prefix origins require reviewed tail and whole entry')
+    finally:
+        db.close()
+    return {'native_entry': common[3]}
+
+
 def binding(root, config, image, address, original, body):
     reference = config.get('analysis', {}).get('shared_function_origins')
     if not reference:
         return None
     document = bound(root, reference)
-    if document.get('schema') not in ('xport-shared-function-origins-v1', 'xport-shared-function-origins-v2'):
+    if document.get('schema') not in ('xport-shared-function-origins-v1', 'xport-shared-function-origins-v2', 'xport-shared-function-origins-v3'):
         raise ValueError('Unsupported shared original binding schema')
     rows = [row for row in document['functions'] if row['source'] == body['path'] and row['symbol'] == body['name']]
     if not rows:
@@ -127,7 +191,13 @@ def binding(root, config, image, address, original, body):
     origins = {(member['image'], member['address']) for member in row['origins']}
     if len(origins) != len(row['origins']):
         raise ValueError('Duplicate shared original origins')
-    if 'relocated_bodies' in row:
+    entry_binding = {}
+    if 'entry_code_sha256' in row:
+        if document['schema'] != 'xport-shared-function-origins-v3' or 'relocated_bodies' in row or 'exact_bodies' in row:
+            raise ValueError('Shared prefix origins require exclusive schema v3 proof')
+        entry_binding = prefix_origins(root, config, row, image, address, original)
+        origin_evidence = config['analysis']['reviewed_function_entries']
+    elif 'relocated_bodies' in row:
         if document['schema'] != 'xport-shared-function-origins-v2':
             raise ValueError('Local-jump origins require shared binding schema v2')
         relocated_origins(root, config, row, image, address, original)
@@ -157,5 +227,5 @@ def binding(root, config, image, address, original, body):
     review = (root / row['review']['path']).resolve()
     if not review.is_relative_to(root) or hashlib.sha256(review.read_bytes()).hexdigest() != row['review']['sha256']:
         raise ValueError('Shared complete-body audit changed')
-    return {'evidence': [reference['path'], origin_evidence, row['review']['path']],
-            'shared_originals': len(origins)}
+    return dict(entry_binding, evidence=[reference['path'], origin_evidence, row['review']['path']],
+                shared_originals=len(origins))

@@ -21,7 +21,9 @@ After implementation and default Debug repairs, check the remaining required con
 
 ## Tools and completion
 
-`X code_refresh` is the final integration helper: format/index, configured Debug build, scoped tests/artifacts, database integrity and source staging. It is not a required gate after every edit. `--no-build`, `--no-tests`, `--no-format` narrow diagnostics; report exactly what was skipped. A narrowed run cannot substitute for an explicitly required full gate.
+`X code_refresh` integrates format/index, configured Debug build, tests/artifacts, database checks and source staging. Do not run it after every edit. `--no-build`, `--no-tests`, `--no-format` narrow diagnostics; report omissions. Narrowed runs do not satisfy full gates.
+
+`--keep-going` collects all failures; per-test reports retain partial results. Any failure returns FAIL and skips artifacts/staging; default stops on failure.
 
 Keep code_refresh.build.configuration=Debug. Use `X build_native --configuration Release` for final native verification. Never force Release from a migration/package helper. A runtime failure may need further repairs and rechecks; do not rebuild again without a new change, failure or unresolved requirement.
 

@@ -12,6 +12,13 @@ Scratch recursion starts at +96 and uses an 88-byte node per level. Provide at l
 
 These entries retain arithmetic-shift midpoint rounding, unsigned UV/RGB averages, the four leaf/recursive triangle orders, cached SXY use and the complete prior OT word ORed with packet length. They do not add a leaf NCLIP or GTE FLAG rejection. They consume and change the shared GTE state without restoring it. Guest recursion RA slots and CPU call registers are replaced by the native ABI. Existing GsA4div and gs_subdivision consumers are unchanged. Native compilation, original-byte comparison fixtures and rendering integration remain required before runtime acceptance.
 
+
+The typed RCpolyNative(work, input, vertices, nodes, node_count, ordering_slot, kind) entry uses that same recursive core. RCPOLY_INPUT carries depth, unsigned viewport extent, CLUT/page and flat RGBC. RCPOLY_VERTEX carries an SVECTOR, UV, RGBC, packed screen XY and unsigned depth. RCPOLY_NODE owns three midpoint vertices and three native source pointers; native layouts are not serialized scratch records. Select RCPOLY_F3, RCPOLY_FT3, RCPOLY_G3 or RCPOLY_GT3.
+
+Supply three mutable initial vertices and an initialized, writable array of at least input.depth nodes. Initialize nodes to zero before first use. Input, vertices, nodes, packet storage and OT storage must be disjoint and valid through this synchronous call; none of their pointers are retained afterwards. The work pointer and native ordering slot must be nonnull. Zero depth, insufficient node_count, a null required argument or an invalid kind aborts. Packet capacity and registration remain the caller's responsibility under the same depth/packet-size rule above; node_count bounds nodes, not packets.
+
+Native execution performs no guest memory access. It changes GTE, native midpoint/source records, first-vertex command bytes, packet words and the supplied OT slot. Unused native coordinate padding is not guest scratch state; the GTE consumes only signed16 Z from its second vector word. The old four APIs retain numeric scratch addressing and guest writes through SDK-private record access in the single core. Compiler, legacy scratch, native packet/GTE and rendering checks remain required for this extension; source projections alone are not runtime acceptance.
+
 ## Native ClearImage2
 
 - `ClearImage2(PSX_RECT *rect, uint8 r, uint8 g, uint8 b)` owns the native GPU clear packet and returns0 after `DrawOTag`. Null rectangles and packet-range registration failure abort; no game DRAM binding is required
@@ -40,6 +47,10 @@ During the callback, `gpu_draw_observer_source` returns the native linked packet
 
 ## Bounded native primitive submission
 
+`gpu_packet_alloc(bytes)` allocates uninitialized, four-byte-aligned native packet storage and registers its rounded-up span with the existing GPU packet-link owner. Zero, sizes above the six-MiB native link window and allocation/registration failure return NULL. `gpu_packet_free(NULL)` is harmless; other frees require the exact live allocation returned by this API. Interior, unknown, already-freed and statically registered pointers abort. Do not pass these allocations to ordinary free/realloc.
+
+The caller must finish every GPU reader, queued ordering-table reference and paused traversal before freeing. Free removes the mapping before releasing storage; native links can then be reused, so stale tags are invalid. No synchronization, completion callback or wait is introduced. Existing `gpu_register_packet_range` and `_at` remain borrowed static registrations; matching registration does not transfer ownership. All ranges share one dynamically sized registry, sorted by link; first-fit allocation reuses free native link spans without the former 32-registration cap. Static registrations and live owned mappings persist across ResetGraph. This source-level API still requires consuming-game lifetime checks and final native/Web validation.
+
 `MargePrimNative(first, second)` borrows two readable and writable four-byte-aligned native packet headers. It reads their high-byte lengths in order, rejects a combined length greater than sixteen with -1 and no writes, or writes the combined length to the first header then clears the second header and returns zero. Exact self-aliasing follows that same order. Null or unaligned headers abort before access. Only the headers are accessed; the caller owns the payload layout and lifetime. It shares the length rule with guest-address `MargePrim`, whose bus-access order is unchanged, and neither submits GPU work nor invents guest addresses.
 
 `DrawPrimNative(primitive, bytes)` borrows one four-byte-aligned native packet for the call. Its header's high byte declares the following word count; the complete declared payload must fit `bytes`. Null, unaligned, short-header and oversized declarations abort before synchronization, observation or drawing. It uses the existing `DrawSync(0)` and primitive decoder, without mapping a host pointer into guest RAM. With a transfer observer it reports GP1 DMA-off followed by each GP0 payload word, including DMA-off for an empty packet. It does not report guest packet-memory reads, validate every GP0 command before delivery or retain the packet. Existing `DrawPrim` guest-address observation is unchanged.
@@ -48,11 +59,39 @@ During the callback, `gpu_draw_observer_source` returns the native linked packet
 
 ## Native LIBGS phase entrypoints
 
+`GsCOORDINATE2` and `GsVIEW2` are native runtime objects with pointer-width parent/child links. They are separate from the existing numeric guest coordinate wire layout. `GsInitCoordinate2` writes the identity local matrix, parent and zero flag, then updates a non-null parent's child link; the caller initializes and owns the remaining fields and keeps all borrowed objects alive. A native parent is null or a valid coordinate object, never an integer sentinel cast to a pointer.
+
+`GsGetLw` shares the existing bounded100-node coordinate traversal and cache algorithm with `GsGetLs`/`GsGetLws`; native objects use their fields while existing guest entries retain their wire codec. Exact output alias with a coordinate matrix is supported. `GsSetView2` installs its matrix in the existing GS view owner, applies the inverse parent-world transform when present and publishes the saved view. These entries require initialized LIBGS state and use the same GS frame serial as the existing APIs. No second view/cache owner or game-specific memory binding is introduced. Source integration is static-only; native compilation, cache/lifecycle/alias scenarios and consumer rollout remain unverified.
+
 `gs_initialize_display_phase(width, height, mode, dither, rgb24, reset_graph)` updates only the existing GS draw/display environments and mode. A nonzero reset_graph selects ResetGraph(3) when mode bits4..5 are3, otherwise ResetGraph(0); zero retains SetDispMask(0). It publishes PutDrawEnv before PutDispEnv and returns the borrowed display-environment pointer. PAL initialization retains its existing screen offset and pad behavior. Define XPORT_GS_DISPLAY_RESET_PSYQ43=1 consistently to select this reset policy in GsInitGraph; its default branch and later geometry/matrix/buffer phases retain their previous behavior.
+
+`gs_initialize_display_environment(width, height, mode, dither, rgb24)` performs that same draw/display publication without ResetGraph or SetDispMask. A caller with a separately owned reset/callback boundary performs it first. `gs_initialize_display_phase` delegates here after its unchanged reset/mask selection. No callback or timing hook is installed.
+
+`gs_initialize_viewport_phase(width, height)` resets the existing matrix phase, sprite offsets, projection center, clip and clear-packet command bytes, then returns1. It preserves active page and page origins and does not publish GPU environments. `gs_initialize_graphics_phase(width, height)` performs the existing geometry initialization, selects active page0, calls the viewport phase, then publishes clip and projection offset. GsInitGraph delegates its existing post-display sequence to this phase.
+
+`GsInitGraph2(width, height, mode, dither, rgb24)` updates draw tpage/dither/dfe/isbg, display dimensions/interlace/RGB mode and the existing GS mode, then runs the viewport phase and returns1. It performs no reset, display publication, geometry initialization, buffer selection or page-origin change. Dimensions are16-bit, matching the PsyQ boundary. Callers preserve the subsequent buffer definition and projection publication phases.
+
+`gs_publish_display_buffer()` selects the current active page origin in the existing display environment and returns the result of PutDispEnv. `gs_finish_display_swap()` enables display, advances the existing frame serial, toggles the active page and publishes clip then projection offset. GsSwapDispBuff calls these phases consecutively and retains its previous return value. A port may perform its existing timing update between these phases; neither phase introduces synchronization, callbacks or a second owner. Call each phase once in order for a swap. These extracted interfaces and GsInitGraph2 are source-integrated only; consumer and runtime validation remain pending.
 
 GsSetDrawBuffOffset delegates to the existing gs_apply_center owner only. Mode4 updates the active draw-buffer offset and publishes PutDrawEnv while clearing native sprite screen offsets. Other modes send the full signed sum of center and inactive buffer to SetGeomOffset before retaining its low16 bits in the existing screen-offset fields. It does not reinitialize buffers, clipping, frame count or matrices.
 
+`GsSetDrawBuffClip()` publishes the existing GS clip plus the active page origin through the existing `gs_apply_clip` operation and returns its borrowed `DRAWENV`. It does not select a page, update projection offsets or advance the frame. `gs_get_draw_environment()` returns a read-only borrow of that same process-lifetime GS environment, including changes not yet published to the GPU. It is distinct from the last GPU `PutDrawEnv` cache. Initialization and later GS calls overwrite its fields in place; the caller must not free it or assume a snapshot.
+
+`gs_get_buffer_origin(page, origin)` copies the two signed16-bit coordinates of GS page0 or1 into caller-owned writable `sint16[2]`; any other page aborts. `gs_get_screen_offset(offset)` copies the existing derived GS signed16-bit screen-offset pair into a writable `sint16[2]`. These getters do not initialize GS, publish GPU/GTE state, invoke callbacks or create additional state owners. Callers preserve the GS initialization and buffer-publication order. These interfaces are source-integrated only; consumer migration and native runtime checks remain separate.
+
+`gs_projection_center()` borrows the existing mutable signed16-bit center pair from the LIBGS owner, with process-state lifetime. Component writes change only that owner, just like GsSetOrign; they do not publish GTE/GPU state, select buffers or invoke callbacks. Existing initialization resets or replaces the values in place, without invalidating the pointer. Preserve the existing draw-buffer-offset publication phase. The pair is distinct from the derived GTE offset and raster draw offset; there is no guest-memory binding or additional center owner. Source integration is static-only; consumer/native execution remains unverified.
+
 gs_initialize_geometry_phase calls InitGeom, SetFarColor(0,0,0), SetGeomOffset(0,0), then clears only the existing LIBGS screen-offset pair. GsInitGraph uses this extracted phase in its prior position; calling the phase directly does not reset world/light/view/clip/buffer ownership.
+
+`gs_initialize_matrix_phase(width, height)` narrows dimensions to16 bits, updates existing screen dimensions, rejects zero width, resets the existing world/screen/light sources and restores the current GS frame serial to1. The screen aspect coefficient retains `(height << 14) / width / 3`. Bound light sources stay the same objects and are reset in place. `GsInitGraph` delegates its matrix phase to this entry; callers must preserve geometry/display/buffer initialization order.
+
+`gs_advance_frame()` increments the existing GS frame serial and maps wraparound zero to1. It performs no swap, synchronization or callback; `GsSwapDispBuff` retains its existing call order around this phase. Native consumers must advance this same owner rather than maintaining a guest-memory serial mirror.
+
+`GsFOGPARAM` is a pointer-free native fog descriptor with signed16-bit DQA,32-bit DQB and byte RGB fields consumed by `GsSetFogParam`. It is separate from view ownership; the caller initializes the fields before publishing the borrowed descriptor.
+
+`gs_get_view_matrix()` borrows the existing mutable current-view `MATRIX` with process-state lifetime. Assignments change only that owner, leaving the SDK saved-view snapshot intact; they do not publish GTE registers or invoke callbacks. A later view API may overwrite the matrix in place. The caller must preserve LIBGS initialization/publication order and keep separately owned snapshots separate. No numeric guest mapping or additional view owner is introduced.
+
+`gs_get_light_directions()` borrows the currently bound mutable native direction matrix. LIBGS initialization or an explicit `gte_bind_gs_light_matrices` binding must precede it; an absent binding aborts. The pointer belongs to that binding and must not be freed or retained across rebind/owner release. Field edits do not publish GTE state by themselves. This entry adds no copy, matrix owner, callback or game-memory mapping.
 
 GsSetLightMatrix2 requires a writable native MATRIX and the direction matrix installed by gte_bind_gs_light_matrices. It delegates in-place multiplication to MulMatrix2, then publishes that same resulting pointer through SetLightMatrix. It does not use the nonmutating GsSetLightMatrix path or save/restore the intervening GTE state.
 
@@ -72,6 +111,17 @@ The new context does not include the PsyQ SDK matrix stack,game matrix slots or 
 - Use a saved caller context around isolated OG render calculations. Restore it before returning;do not change simulation time or repeat gameplay updates to rebuild a render result
 - Verify `python -B -m unittest tests.test_gte_context tests.test_gte_scale tests.test_gte_math_sdk -v` from tools. The context check covers all readable data/control registers,fractional screen offsets,FIFO/IRGB aliases,LZ state and nested restores
 
+## SquareRoot0
+
+`SquareRoot0` publishes the full signed input through the existing GTE LZCS register and reads LZCR before every return, including zero and all-one inputs. Scalar table selection and normalization retain their previous behavior; no GTE context is saved or restored.
+
+
+## SquareRoot0Unsigned
+
+SquareRoot0Unsigned(uint32 input) returns the shared PsyQ table-quantized square-root approximation over the full unsigned32 domain. It shares the SquareRoot0 core and immutable192-entry coefficient owner, with no guest address or caller coefficient table. For input0..7FFFFFFF its result and GTE effects match SquareRoot0. For bit31set it selects unsigned normalization128..255 and coefficient indices64..191; it never reads the signed sine prefix.
+
+Every call publishes the original full input to GTE LZCS and reads rawLZCR before any return, including0/FFFFFFFF. Unsigned leading-zero selection is local CPU state; the observable GTE LZCS/LZCR values are not rewritten to the local unsigned count. No GTE context restore, command, floating-point operation, callback, allocation or extra device state is introduced. Existing signed SquareRoot0 and numeric SquareRoot0PSX retain their previous behavior. This entry is an unsigned mathematical contract, not equivalence to binary-layout-dependent signed-prefix reads. Native compilation and signed/unsigned coefficient/GTE/consumer checks remain required before runtime acceptance.
+
 ## SquareRoot0WithNegativeTable
 
 `SquareRoot0WithNegativeTable(uint32 input, const sint16 negative[192])` writes the full input through existing GTE LZCS and reads LZCR before testing for zero. It uses the shared positive square-root coefficients and caller-owned signed coefficients for normalized negative indices -256 through -65. Every negative input requires a readable 192-element native array, including `FFFFFFFF`; positive and zero inputs do not read that array. Coefficients are read-only and are not retained.
@@ -84,6 +134,8 @@ Arithmetic uses the original 32-bit wrapping and masked shifts. The zero test is
 - P2 queue reset retains ordered DMA/DPCR/GP1 writes at confirmed physical device ports and local saved IRQ mask. Unread legacy guest queue indices,command workspace,environment/dimension/cache clears are retired;shared native raster state and original callback owner remain authoritative. Optional guest observation bindings for other consumers are unchanged
 - P2 mode0 reset specialization still awaits full SDK consolidation. No runtime-equivalence claim
 
+`gpu_get_display_enabled()` reads the existing display-mask owner shared by native `SetDispMask` and GP1 port writes. It requires no guest MMIO binding and does not advance scanout. Fullscreen FMV uses this query to preserve the display mask; genuine PsyQ `_status` retains its guest port contract.
+
 ## Native GPU control cache
 
 GpuPsyqStateBinding.native_state optionally borrows one GpuPsyqNativeState owner for the typed DRAWENV/DISPENV caches, video word and graph/reverse bytes. Keep this object alive until rebinding/unbinding. A nonnull native_state replaces the first five guest-address fields; optional gp1_shadow retains its existing guest-span contract. The binding stays active, preserving bound reset/GP1/observation branches. A null native_state preserves all original six-address validation and access paths. Initialize omitted native fields to zero
@@ -95,6 +147,8 @@ GpuPsyqStateBinding.native_graph_type optionally borrows the public uint32 graph
 - Genuine PsyQ `_ctl(command)` writes GP1 port1F801814 before caching its low byte by command>>24;`_getctl(index)` returns the zero-extended cache byte. Invalid indices>=256 abort instead of reading unrelated memory. Direct queue-reset GP1 writes bypass this cache as in the original
 
 Existing guest observation bindings remain separate contracts;full shared LIBGPU ownership and snapshot compatibility policy are not declared complete
+
+`gpu_get_display_timing` copies the current GP1 mode, horizontal range and vertical range into a borrowed `GpuDisplayTiming` output. It returns zero for a null output and one after producing all five words. Values come from the existing GPU port/scanout owners; the call does not advance scanout, change phase, reset counters, dispatch callbacks or retain the output. Consumers select their existing clock configuration from these actual accepted fields rather than reconstructing ranges from `DISPENV`.
 
 ## PsyQ 4.3 display environment profile
 
@@ -209,9 +263,43 @@ Validate GPU raster/state/transfers with `gpu_observer_test.py --configuration D
 
 `gpu_frame_begin` and `gpu_frame_end` bracket a complete host frame across blocking VSync and every viewport/OT submission. `gpu_present` suppresses output while a scope is active; call it after the final end to display completed pixels. Scopes nest, do not suppress GPU commands or transfers, and reset on GPU reset/load. A game that presents explicitly can call `psx_native_set_vblank_present(0)` to disable implicit scanout from native VBlank polling. This leaves VBlank processing, explicit `gpu_present` calls and fullscreen movie presentation active.
 
+## GsSPRITE
+
+`GsSPRITE` is the pointer-free36-byte PsyQ sprite descriptor from `libgs.h`. The shared record uses fixed-width xport aliases: attribute at0, x/y at4/6, w/h at8/10, tpage at12, u/v at14/15, cx/cy at16/18, RGB at20/21/22, mx/my at24/26, scalex/scaley at28/30 and rotate at32. Native game list links and draw priority belong outside this descriptor. Existing `GsSortSprite`/`GsSortFastSprite` interfaces and algorithms are unchanged. Static field/layout review does not replace final compiler and execution checks.
+
+## GsSortGLineNative
+
+`GsGLINE` is the pointer-free20-byte LIBGS descriptor: attribute at0, signed16-bit x0/y0/x1/y1 at4/6/8/10, and RGB0/RGB1 bytes at12..17. Game list nodes belong outside it. `GsSortGLineNative(line, ot, priority)` emits the LIBGS gradient line with drawing-mode prefix using the existing native SDK screen offsets/work cursor and bounded OT linker. Negative attribute emits nothing. Coordinates wrap to16bits; attribute bits retain blend/semi-transparency commands. The six-word packet uses a five-word GPU payload, clears the destination OT length and advances the same SDK cursor by24bytes. The unused second-colour command byte is initialized0.
+
+The caller supplies at least24bytes of registered work storage, registered OT tags and a valid priority-offset index, keeping them alive through all readers. No guest binding, separate cursor or rasterizer is introduced. Legacy wire APIs retain their contracts; native use does not synchronize untranslated guest SDK globals. Source integration is not compiler/runtime acceptance.
+
+## GsSortSpriteNative
+
+`GsSortSpriteNative(sprite, ot, priority)` and `GsSortFastSpriteNative(sprite, ot, priority)` borrow a `GsSPRITE` descriptor and a `GsNativeOT` with registered tag storage. They reuse the existing sprite generators, native SDK world/screen offsets, and the work cursor selected by `GsSetWorkBase`. Register work storage and keep packet/OT spans alive through every reader. Normal sorting needs at most40bytes of work space; fast sorting needs24bytes. The normal simple path uses24bytes; rotated/scaled rendering uses40bytes and retains the existing GTE operations. A disabled or empty sprite emits nothing.
+
+Both frontends use the existing bounded native OT linker at `priority - ot->offset` and advance the same SDK cursor. Fast sorting retains its existing addition of the destination tag length to the five-word packet length; normal sorting clears the destination length as before. No guest descriptor, game binding, separate cursor, or renderer is added. Existing wire `GsSortSprite`/`GsSortFastSprite` and guest-bound APIs keep their contracts. Consumers must migrate their SDK world/offset producers as well; these APIs do not synchronize untranslated guest globals. Source integration is not compiler/runtime acceptance.
+
+## GsSortBoxFillGuest
+
+`GsSortBoxFillGuest(binding, box, ordering_table, priority)` emits the existing five-word box packet into the guest work buffer. The native box uses attribute at0, U16 x/y/width/height at4/6/8/10 and RGB bytes at12/13/14. The existing `GsSpriteGuestBinding` supplies guest `screen_offsets` and `work_cursor` addresses; `world` is unused. The ordering table is a numeric guest descriptor. A negative attribute emits nothing; otherwise the guest linker updates its OT tag and advances the guest cursor by20bytes. The binding is borrowed for this call and adds no owner state. `GsSortBoxFill` retains the native work-buffer interface.
+
+## GsSortBoxFillNative
+
+`GsSortBoxFillNative(box, ot, priority)` uses the existing box packet generator with a `GsNativeOT` destination. It borrows the same pointer-free box layout as `GsSortBoxFillGuest`, the SDK native screen offsets and the work cursor selected by `GsSetWorkBase`. A negative attribute emits nothing. Otherwise the five-word packet is linked at `ot->org[priority - ot->offset]`, its OT length byte is cleared, and the same SDK work cursor advances by20bytes. The target index must lie in the declared positive tag count. Register packet and OT storage before linking and keep both alive through all GPU readers.
+
+This frontend adds no state owner or guest binding. The wire-descriptor `GsSortBoxFill` and guest-bound `GsSortBoxFillGuest` retain their interfaces and packet generation. Native descriptor use does not connect an untranslated game's guest cursor or offset globals to the SDK; consumers must migrate those producers too. Source integration alone does not establish compiler or execution acceptance.
+
 ## GsSortOtPSX
 
-`GsSortOtPSX(source_ot, destination_ot)` sorts a numeric guest five-word LIBGS ordering-table descriptor into another. It preserves packet-length bytes, follows 24-bit links to the terminal tag and retains alias-sensitive read/write order. This additive API requires no new consumer bindings or modules and leaves existing native GPU links unchanged.
+`GsSortOtPSX(source_ot, destination_ot)` sorts a numeric guest five-word LIBGS ordering-table descriptor into another. It preserves packet-length bytes, follows 24-bit links to the terminal tag and retains alias-sensitive read/write order. The splice uses the previous traversal node, leaving the two reusable SDK terminal packets outside the merged list. Clearing another source table must not truncate an earlier merge. Verify this boundary with `tests.test_gs_sort_ot`. This API requires no new consumer bindings or modules and leaves existing native GPU links unchanged.
+
+## GsClearOtNative
+
+`GsNativeOT` is a host descriptor with pointer-width `org` and `tag`, a tag `count`, and 32-bit `offset`/`point`. It is separate from the five-word guest descriptor accepted by `GsClearOt`, `GsSortOtPSX` and the existing sprite sorters. `org` must lend a mutable registered GPU array of `count` words; count is positive and at most `PSX_DRAM_SIZE/4`. The descriptor does not own or alias tag storage.
+
+`GsClearOtNative(offset, point, ot)` truncates offset/point to16bits, records the last tag and uses `ClearOTagR`. The lowest tag links to the shared immutable four-NOP terminator. Register storage before clearing; keep it alive and unchanged through every reader, merged destination and paused traversal.
+
+`GsSortOtNative(source, destination)` splices source into `destination->org[source->point - destination->offset]`. It traverses the source's depth-zero chain through registered links or guest RAM tags, keeps real depth-zero primitives and excludes the reusable terminator. It uses `AddPrims` and retains both length bytes. Invalid bounds/links or traversal beyond65536nodes abort. Clear a source before its next merge, after all destinations using it finish; clearing a distinct source does not mutate prior merged lists. Existing wire APIs and sprite interfaces retain their contracts.
 
 ## GetODE
 
@@ -239,9 +327,9 @@ GPU packet views: `XY.xy` or `XY.x/y`; `RGBC.rgbc` or `RGBC.r/g/b/code`; `UV.uv`
 
 ## gpu_register_packet_range
 
-For native packet owners, call `gpu_register_packet_range(begin, size)` before linking their packets. It returns one for a registered range, including an exact repeated registration, and zero for null, empty, unaligned, overlapping, guest-memory, exhausted-count or exhausted-link-space requests. Ranges must remain allocated at the same address for the process lifetime; no unregister operation exists. The registry accepts at most 32 disjoint ranges and allocates aligned 24-bit links in `[0x200000, 0x800000)`. Use the native PsyQ functions `ClearOTag`, `ClearOTagR`, `AddPrim` and `AddPrims`; C++ consumers can opt into range-aware lowercase tag macros with `XPORT_REGISTERED_GPU_PACKETS`. Typed packet pointers use `gpu_packet_link`; numeric tags and the terminator retain their 24-bit representation. `DrawOTag` resolves registered links alongside ordinary guest RAM chains and rejects a registered packet whose header length exceeds its range. Registration is opt-in; existing `gpu_register_dma_range` and legacy pointer tags retain their compatibility path. Do not combine registered links with unregistered native pointer tags in one chain: their 24-bit domains can overlap. Native or guest ordering tables with guest and registered packets are supported.
+For native packet owners, call `gpu_register_packet_range(begin, size)` before linking their packets. It returns one for a registered range, including an exact repeated registration, and zero for null, empty, unaligned, overlapping, guest-memory, allocation-failure or exhausted-link-space requests. The registry grows dynamically and assigns aligned 24-bit links by first fit in `[0x200000, 0x800000)`, reusing released spans. Static registrations keep their address and storage for the process lifetime; they have no unregister operation. Owned allocations use the lifecycle below. Use the native PsyQ functions `ClearOTag`, `ClearOTagR`, `AddPrim` and `AddPrims`; C++ consumers can opt into range-aware lowercase tag macros with `XPORT_REGISTERED_GPU_PACKETS`. Typed packet pointers use `gpu_packet_link`; numeric tags and the terminator retain their 24-bit representation. `DrawOTag` resolves registered links alongside ordinary guest RAM chains and rejects a registered packet whose header length exceeds its range. Registration is opt-in; existing `gpu_register_dma_range` and legacy pointer tags retain their compatibility path. Do not combine registered links with unregistered native pointer tags in one chain: their 24-bit domains can overlap. Native or guest ordering tables with guest and registered packets are supported.
 
-`gpu_register_packet_range_at(begin, size, link)` uses the same registry and process lifetime with an explicit physical link span ending at or below `0x200000`. The host pointer, size and link must be four-byte aligned. It rejects null/empty ranges, host overflow, guest-memory starts, overlap with another registered host or link span, and exhausted registry slots. An exact host-span repeat succeeds only for the same link. It does not advance the automatic allocator or add another decoder; registered links already take precedence over guest DRAM during traversal. Keep the storage alive at the same address for the process lifetime.
+`gpu_register_packet_range_at(begin, size, link)` uses the same registry and process lifetime with an explicit physical link span ending at or below `0x200000`. The host pointer, size and link must be four-byte aligned. It rejects null/empty ranges, host overflow, guest-memory starts, overlap with another registered host or link span, and registry allocation failure. An exact host-span repeat succeeds only for the same link. It does not advance the automatic allocator or add another decoder; registered links already take precedence over guest DRAM during traversal. Keep the storage alive at the same address for the process lifetime.
 
 ## PutDrawEnv
 
@@ -268,6 +356,12 @@ Use `rsincos(angle, &sine, &cosine)` when a translated game function reads PsyQ'
 `VECTOR *ApplyMatrixLV(MATRIX *matrix, VECTOR *input, VECTOR *output)` publishes the five rotation controls and runs the original high/low MVMVA41E012/49E012 sequence through the shared GTE owner. Splitting negative components uses wrapped32-bit negation and arithmetic shifts; both parts enter signed16 IR registers. Large input words therefore retain the original narrowing behavior. The final rotation controls, MAC, IR and FLAG remain observable; unrelated translation controls and vertex registers are preserved.
 
 The function snapshots matrix coefficients and inputXYZ before output stores, supporting input/output and matrix/output aliasing. It returns output, writes XYZ and clears native output.pad. Null arguments return output without executing GTE operations. Guest adapters must retain their own original12-byte output span. Verify the affected matrix, endpoint, state, alias and padding contracts with `python -B -m unittest tests.test_gte_math_sdk -v` from tools; game scenarios remain separate evidence.
+
+## ApplyTransposeMatrixLV
+
+`VECTOR *ApplyTransposeMatrixLV(MATRIX *matrix, VECTOR *input, VECTOR *output)` uses the same long-vector split as `ApplyMatrixLV`, with transposed rotation controls and the original V0-based MVMVA406012/486012 commands. It leaves the packed low-part vector in GTE data0/1, rather than preserving V0 as the IR-based operation does. Rotation controls, MAC, IR and FLAG remain observable; translation controls are unchanged.
+
+Matrix coefficients and inputXYZ are read before output stores. The native output is a full VECTOR with pad cleared; guest adapters publish only the original12-byte XYZ span. Null arguments return output without GTE work. The affected SDK matrix test above covers both operations, asymmetric coefficients, signed split boundaries, large inputs and aliases.
 
 ## VectorNormalS
 
@@ -324,3 +418,23 @@ Native/guest image uploads, copies and fills mark their wrapped destination rows
 Define XPORT_FONT_SIGNED_GLYPH=1 to select the original signed-byte glyph-coordinate calculation in the existing FntFlush owner. Lowercase ASCII retains its uppercase atlas mapping. Other bytes are sign-extended before subtracting32, then signed quotient/remainder by16 determine the UV bytes. The conversion uses an explicit0..255 to-128..127 expression, independent of the host char signedness. Atlas data, packet ownership, ordering, geometry and default behavior are unchanged.
 
 This profile does not change FntOpen validation, text bounds, negative capacities, color-control parsing or other font lifecycle behavior. It establishes no complete FntOpen/FntFlush or renderer equivalence; consumer domains and native/Release/Web checks remain separate.
+
+## Native TIM block headers and image spans
+
+`gpu_read_tim_block_header(src, size, rect, block_size)` reads the12-byte TIM block header into caller-owned native outputs. Inputs and outputs must be disjoint; input is borrowed only for the call. Null arguments or size below12 return0 without changing outputs. The reader does not round the encoded block size, inspect mode bits or validate pixel payloads; the consuming format owns those rules. Existing `gpu_read_tim_body` retains its word-rounded CLUT skip and `gpu_decode_tim_body` retains its stricter mode/block checks.
+
+`gpu_load_image_span(rectangle, pixels, bytes)` borrows readonly pixels for one synchronous upload through the same operation core as `LoadImagePSX`. The source must remain immutable and disjoint from written VRAM during the call. It rejects null pointers, negative extents, insufficient capacity or allocation failure with-1; pointer/extent/capacity failures occur before GPU side effects. Nonnegative dimensions require `w*h*2` readable bytes. Unaligned sources or source spans lacking the final padded observer word use a temporary aligned copy with zero tail padding, released before return; sufficiently padded aligned sources are borrowed directly. Only the requested pixel bytes are copied or uploaded. No source or rectangle is retained. The legacy `LoadImagePSX` signature, operation order, queue/observer behavior and tracing remain unchanged. Actual device/execution acceptance is separate from this structural interface contract.
+
+## Bounded native VLC decoding
+
+`mdec_vlc_decode_span(source, source_bytes, destination, destination_words, table)` performs one complete PsyQ VLC decode through the existing shared decoder algorithm. Source and destination must be disjoint,4-byte-aligned buffers with the declared readable byte and writable word capacities. Optional `table` must be a complete34816-halfword table initialized by `DecDCTvlcBuild`,disjoint from both buffers;non-null tables require MDEC_CUSTOM.
+
+The call checks the12-byte header,the header-declared output end,every subsequent source halfword and every output write/advance. An odd final source byte is unavailable as a halfword. Return0 means decode completed;return-1 means invalid arguments,truncated source or insufficient destination capacity. Failure may leave partial output,which must be discarded. No padding or fallback is synthesized for missing source data.
+
+The native entry uses one stack-local context over the same token batching,coefficient arithmetic and default/custom tables. It neither reads nor changes global PsyQ continuation contexts or chunk limits. Existing `DecDCTvlc`,`DecDCTvlc2` and their size/continuation APIs retain their unbounded legacy contracts. The new API does not perform MDEC input/output,GPU upload,callbacks or device resets. Capacity checks do not prove frame dimensions or a complete caller lifecycle;build/runtime acceptance remains separate.
+
+## gpu_packet_alloc
+
+`gpu_packet_alloc(bytes)` returns uninitialized registered native storage, rounded up to four bytes. It returns NULL for zero, more than6MiB, allocation failure or no free link span. `gpu_packet_free(allocation)` unregisters and releases only an exact owned base; NULL is a no-op, and invalid/interior/static/double frees abort. Exact repeated static registration of an owned range does not change its ownership.
+
+Finish all GPU readers, queued OTs and paused traversals before freeing. Neither function inserts a draw fence or invokes callbacks. Registry entries survive `ResetGraph`; `gpu_register_dma_range` remains a separate legacy service.

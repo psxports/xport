@@ -2,6 +2,18 @@
   "schema": 1,
   "purpose": "Retained historical source/provenance notes, not executable task policy",
   "sections": {
+    "Native LIBGS coordinate objects": {
+      "kind": "Confirmed PsyQ source migration; static integration only",
+      "notes": [
+        "SyphonFilter-xport/status/psyq-analyzer/main-gs-helper-v1/classification-reviewed.json accepts SCUS_942.40 GsInitCoordinate2 800E90D4, GsSetView2 800E9F84 and GsGetLw 800EA0E4 as complete relocation-checked library bodies",
+        "SyphonFilter-xport/status/refactoring/plan.json#families.event_queue.frames.sdk_coordinates records actual project source retirements and native caller limits; no game equivalence or completed native view ownership claimed",
+        "Native/guest coordinate references share the existing GS state/frame and bounded cache traversal. Legacy numeric APIs retain their codec; native links are real pointers. Extracted matrix initialization and frame advancement now use the same GS state; SF rollout remains incomplete",
+        "10 complete coordinate-function ASTs parsed. No compile, tool/runtime tests or game launches during static-only migration. Final native x86/x64/Web, lifecycle/cache/alias and caller ABI verification remain required",
+        "Native VIEW rollout adds pointer-free GsFOGPARAM and extracts existing GsInitGraph matrix initialization / GsSwapDispBuff serial advancement. Four affected complete phase-function ASTs parsed; no build/runtime acceptance. Existing reviewed GTE width bodies remain unchanged",
+        "SF native light rollout removes DRAM/temporary-stack light bindings and borrows existing persistent SDK sources through gs_get_light_directions. GsSetFlatLight/color publication retain existing algorithms; all fixed light range literals removed from current project C, not a proof of alias completeness or runtime acceptance",
+        "SF SDK-view rollout adds only gs_get_view_matrix borrowing existing current view, preserving saved_view as distinct SDK snapshot. Alternate coordinate/view and LOS/fog/projection snapshots are typed game owners. Existing query FRAME/model/point-light cache payloads/legacy dispatch remain unfinished consumer typing; no new runtime verification"
+      ]
+    },
     "PsyQ typed formatting": {
       "kind": "Project-scoped implementation evidence; native verification pending",
       "notes": [
@@ -494,7 +506,7 @@
     "gpu_register_packet_range": {
       "kind": "Historical project provenance and rollout status; not current API policy",
       "notes": [
-        "Explicit user authorization in Tekken3-xport: \"Разрешить этот API\" for gpu_register_packet_range_at only. Evidence: Tekken3-xport/status/refactoring/proposals/resource-pool-fixed-gpu-links-sdk.json.",
+        "Explicit user authorization in Tekken3-xport: \"Р Р°Р·СЂРµС€РёС‚СЊ СЌС‚РѕС‚ API\" for gpu_register_packet_range_at only. Evidence: Tekken3-xport/status/refactoring/proposals/resource-pool-fixed-gpu-links-sdk.json.",
         "Static verification recovered the complete previous source/header byte hashes after removing only the added function/prototype; all210existing function bodies are unchanged. No new state or automatic allocator change.",
         "Compiled API boundaries and game integration remain unverified under the active Tekken3 static_only refactor policy; no runtime acceptance is implied."
       ]
@@ -506,6 +518,198 @@
         "Original SCUS_942.49:8005B774 complete352byte MIPS and full available pseudocode establish rotation publication, signed16 IR high/low narrowing and commands41E012/49E012",
         "TwistedMetal3-xport/status/decomp-applymatrixlv-sdk-test.json: actual shared GTE API fixture passes numeric endpoints, MAC/IR/FLAG, unrelated register preservation, guards, native padding, input/output and matrix/output aliasing, plus existing normalization/CompMatrix checks",
         "Consumer native Debug/Release/Web scenarios and source/executable identities remain under TwistedMetal3-xport/status/decomp-current-native-integration.json; fixture success is not whole-game or original equivalence"
+      ]
+    },
+    "StSetMaskFieldsNative": {
+      "kind": "Scoped static implementation; runtime verification pending consuming-project final integration",
+      "notes": [
+        "Updates only the existing StreamState mask/start/end fields, without dropping partial frames, clearing ended or incrementing generation",
+        "Original evidence: SyphonFilter-xport SCUS_942.40:800F0B14 complete7MIPS three fullword stores; status/decomp/full-pass-v1/stream-mask-fields-owner-audit.json",
+        "Public StSetMask retains its prior drop-partial/ended/generation behavior through the same field helper; no separate stream state",
+        "Static-only decomp phase: no build/runtime/test/equivalence claim; required affected checks deferred to the full-pass integration gate"
+      ]
+    },
+    "StClearRingRangeNative": {
+      "kind": "Scoped static implementation; runtime verification pending consuming-project final integration",
+      "notes": [
+        "Clears exactly four bytes at each requested 32-byte header in the existing StreamState ring; no separate stream state and no cursor, queue, generation or interrupt reset",
+        "SyphonFilter-xport SCUS_942.40:800F0A14 complete13MIPS/fullpseudo; status/decomp/full-pass-v1/stream-range-copy-dma-owners-audit.json",
+        "A nonempty range must lie within the configured bounded ring; otherwise diagnostic abort. Empty ranges return zero without accessing ring storage. These are explicit consuming-project authorized repairs, not original equivalence",
+        "Existing StClearRing/StFreeRing behavior is unchanged. No builds/tests/runtime checks during consuming-project full static pass; affected checks deferred to integration"
+      ]
+    },
+    "gte_rot_matrix_yxz_scalar": {
+      "kind": "Scoped static implementation; runtime verification pending consuming-project final integration",
+      "notes": [
+        "CPU-only YXZ coefficient construction using existing exact packed rsincos and explicit matrix_sra12. Input3halfwords, output9halfwords; preserves translation/padding and GTE state",
+        "SyphonFilter-xport SCUS_942.40:800D1608 complete163MIPS/fullpseudo; scalar-yxz-native-owner-audit.json. Peer800EBE94 is confirmed SDK RotMatrixYXZ in reviewed480 catalog; D1608 is not automatically excluded",
+        "All product low32/SRA12 stages, output order5/2/8/3/4/0/1/7/6 and pre-store Z input caching preserved; public GTE-based RotMatrixYXZ remains unchanged",
+        "No build/test/runtime/equivalence claim during full static pass; final integration must check affected scalar math and bounded adapters"
+      ]
+    },
+    "spu_sequence_guest_controls": {
+      "kind": "Scoped static implementation; runtime verification pending consuming-project final integration",
+      "notes": [
+        "Guest-domain damper/reset/stop entries operate on the existing bound sequence table and SpuVmGuestBinding release cell. No table mirror, storage migration or change to native scheduler entries",
+        "SyphonFilter-xport SCUS_942.40:F3634 full41MIPS/F3A94 full46MIPS/F7314 full96MIPS and complete pseudocode; guest-sequence-controls-stop-owners-audit.json",
+        "Callbacks are synchronous typed delta reader, reverb mode setter and packed keyoff; actual guest-domain callbacks must be supplied, not native-only _SsVmSeqKeyOff. Record caching/fresh slot/channel loads, write order and raw results retained",
+        "No build/test/runtime/equivalence claim during full static pass; final integration must check controller thresholds/reset, sequence stop lifecycle and selected VM/table/callback configuration"
+      ]
+    },
+    "spu_sequence_guest_tick_mode": {
+      "kind": "Scoped static implementation; runtime verification pending consuming-project final integration",
+      "notes": [
+        "Guest mode setter borrows numeric manual/mode/rate cells; no retained binding or state mirror. Existing native scheduler tick setter and guest setter share one pure mode/video selection",
+        "SyphonFilter-xport SCUS_942.40:F7824 complete82MIPS/fullpseudo and accepted six-target jump table; sequence-tick-mode-guest-owner-audit.json",
+        "Preserves mode1/4 rewrites, signed-negative default, raw0 for selected>=6, mode4 raw5, and manual/initialmode/rate/optionalrewrite ordering. Existing public SsSetTickMode behavior unchanged",
+        "No build/test/runtime/equivalence claim during full static pass; final integration must check branch matrix and affected existing native consumers"
+      ]
+    },
+    "spu_sequence_guest_flush": {
+      "kind": "Scoped static implementation; runtime verification pending consuming-project final integration",
+      "notes": [
+        "Guest flush uses existing VM/table/cache metadata, borrowed extra numeric cells and typed noise/reverb callbacks. No new VM, physical-device cache or retained binding; native flush unchanged",
+        "SyphonFilter-xport SCUS_942.40:FA324 complete289MIPS/fullpseudo; guest-vm-flush-native-owner-audit.json",
+        "Preserves first15 silence-history intersection, signed voicecount/status, volume/pitch callback ordering and fresh reads, register masks, exact key/reverb/noise operations and final raw result",
+        "Uses existing shared physical envelope, voice attribute and key APIs; original private stack is replaced by mask-controlled native SDK input. No guessed original padding values",
+        "No build/test/runtime/equivalence claim during full static pass; final integration must check modulation callback dispatch and existing mask-operation boundary"
+      ]
+    },
+    "spu_sequence_guest_initialize": {
+      "kind": "Scoped static implementation; runtime verification pending consuming-project final integration",
+      "notes": [
+        "Guest VM initialization reuses existing VM, register-cache and numeric allocation bindings. Borrowed extra cells/typed operation callbacks carry no retained SDK state; existing native initializer unchanged",
+        "SyphonFilter-xport SCUS_942.40:FACB4 complete209MIPS/fullpseudo; guest-vm-initialize-native-owner-audit.json",
+        "Preserves signed-low8/unsigned voice clamp, exact row write order, selected SDK voice attributes, partial pending-keyoff reset, reverb descriptor retention and actual final flush result",
+        "No guest stack or fourth-word padding reconstruction; masked native SDK input contains all produced semantic fields, nonselected fields are inactive",
+        "No build/test/runtime/equivalence claim during full static pass; final integration must check cold/partial initialization, selected guest VM helper and real heap/transfer/flush boundaries"
+      ]
+    },
+    "spu_vab_open_head_guest": {
+      "kind": "Scoped static implementation; runtime verification pending consuming-project final integration",
+      "notes": [
+        "Guest VAB open uses existing bound VM bank flags and header/program/tone tables plus borrowed count/base/size cells; no separate native bank state or project parser",
+        "SyphonFilter-xport SCUS_942.40:FE004 complete246MIPS/fullpseudo; guest-vab-head-open-native-owner-audit.json",
+        "Preserves prevalidation slot claim, exact4argument numeric allocator callback, FFFFFFFF sticky slot/count/latch failure, ordinary rollback and cumulative sample-address writes. Existing bounded native parser is unchanged",
+        "Consuming-project authorized repairs reject requested bank<-1 and non-SPU/wrapped allocation ranges through existing failure paths",
+        "No build/test/runtime/equivalence claim during full static pass; final integration must check actual callback and guest heap/transfer/bank state selection"
+      ]
+    },
+    "GsSortSpriteGuest": {
+      "kind": "Scoped static implementation; runtime verification pending consuming-project final integration",
+      "notes": [
+        "GsSpriteGuestBinding borrows numeric guest world MATRIX32, screen offset pair4 and packet cursor word4 only for this call. No retained binding, native GS mirror, copied sprite algorithm or alternate GTE owner",
+        "Existing GsSortSprite shares its original sorting body; NULL guest path retains native GS state and packet links. Guest path bounds sprite36/OT12 and packet24 or40, reads caller cursor before packet writes, and emits numeric guest OT links and cursor updates",
+        "SyphonFilter-xport SCUS_942.40:800E82B4 full318MIPS/complete pseudocode and E8134 full38MIPS reviewed. Simple/quad branch, rotation signed /360 low16, scale, live GTE H, texture flips and alias-sensitive packet/descriptor read-write order retained",
+        "No build/test/runtime/equivalence claim during static pass. Final integration must exercise simple/quad sprite packets, GS caller state, OT links/cursor, input-output alias and unchanged native consumer behavior"
+      ]
+    },
+    "GsSortOtPSX": {
+      "kind": "Original MIPS and native Debug regression evidence",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-gs-sort-ot-near-geometry.json records the800E9CA4 traversal repair: splice from previous node, preserving both reusable terminal packets",
+        "tests.test_gs_sort_ot compiles actual shared source and checks nonempty/empty source lists, packet lengths, target offset, terminal reuse and retention of near geometry",
+        "Actual SF hidden muted Debug checkpoint shows road/player/near wall restored after repair. Whole-gameplay and other consumers remain separate verification"
+      ]
+    },
+    "Opt-in SPU guest DMA completion": {
+      "kind": "Scoped PsyQ implementation and consuming Debug evidence; physical DMA timing not claimed",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-spu-dma-callback-v1.json records originalF2494/E41E4/E4B80/F1C14 bytes, ABI and single-owner registration/transfer integration",
+        "New DMACallbackGuest preserves numeric callback-identity DICR updates; setIntrDMA shares its existing enable writer. Explicit spu_bind_native_transfer_guest_dma adds synchronous post-copy delivery; old guest binder/layout and native defaults retain prior behavior",
+        "tests.test_spu_dma_completion:3 cases passed; default spu_control fixture passed. Owned hidden Debug CDB exercised registration,64-byte transfer,one actual guest callback effect,removal and notification suppression. Final Debug210-update aim/shoot/menu scenario passed",
+        "Guest `_spu_FiDMA` variant supplies oneF0000000 argument or BIOS eventF0000009/20. Other native/guest callback variants retain separate ABI boundaries. Physical IRQ latency,whole-gameplay and human audio/visual acceptance remain separate"
+      ]
+    },
+    "Optional native IRQ and SPU bus": {
+      "kind": "SF-scoped integration evidence; existing device owners retained",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-irq-spu-bus-v1.json records the single-route conflict and opt-in IRQ/SPU/DICR bridge. IRQ-only and full bus consumers remain unchanged",
+        "tests.test_irq_spu_bus passes owner routing, width/mask rejection and unmapped gaps. The game probe confirms SPUCNT external-mix bit changes, DMA4 DICR enable/removal, callback delivery and control-bit clearing; these checks do not establish physical IRQ timing or audible gameplay acceptance"
+      ]
+    },
+    "Guest SPU register presets": {
+      "kind": "SF-scoped SDK integration evidence",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-spu-register-reset-v1.json records complete800F2A94 MIPS/pseudocode, shared ordered guest-preset writes, existing VM/bookkeeping and native ENDX write model limits",
+        "Hidden spu_control and spu_pending_key Debug fixtures pass after correcting old fixture-only scalar mocks to use the canonical mapper. Actual hidden Debug accepts two consecutive reset calls; fresh210-update aim/shot/menu regression passes. No physical timing, audible acceptance or decomp-credit increase"
+      ]
+    },
+    "Guest IRQ callback registration": {
+      "kind": "SF-scoped SDK integration evidence",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-irq-callback-bridge-v1.json records complete45C0 MIPS/pseudocode and original mask-port identity, additive InterruptCallbackGuest and SF removal of separate IRQ6 BIOS-event handle",
+        "All11-line registration fixture passes identity/masks/clear modes, including nonzero replacement using the same native thunk. Hidden Debug IRQ10 injection/removal reaches real native owner. Fresh210-update aim/shot/menu scenario passes and observes3570 IRQ6 callbacks; this is not physical timing or audible acceptance"
+      ]
+    },
+    "SF seven-channel DMA callback bridge": {
+      "kind": "Consuming-project integration evidence; existing shared APIs unchanged",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-dma-callback-bridge-v1.json records full original registration/CD wrapper review, all7 DMACallbackGuest registrations and removal of duplicated SF CD callback identity",
+        "All-channel fixture, actual hidden CD FIFO/stream callback and SPU64-byte completion probes, injected native MDEC queue/DMA6 probes, normal startup180-update and fast210-update Debug scenarios pass. Physical peripheral timing and human audiovisual acceptance are not established"
+      ]
+    },
+    "SF CD ready callback bridge": {
+      "kind": "Consuming-project integration evidence; existing runtime owners unchanged",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-cd-ready-bridge-v1.json records original ED5AC exchange, ready callback result address and response-cache branches; SF restores guest-selected native ready binding after SDK stream setup",
+        "Focused fixture covers live replacement, response domain, canonical dispatch, removal and cache publication. Hidden binding/cache probes and final normal180/fast210 Debug scenarios pass. Physical CD timing and human audiovisual acceptance are not established"
+      ]
+    },
+    "Guest sequence pan and active voice volume": {
+      "kind": "Confirmed PsyQ guest-boundary implementation with scoped fixture/game evidence",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-seq-pan-sdk-v1.json binds full original204-byte800F3474 pan and1464-byte800FD4F4 VM-volume MIPS/available pseudocode, confirmed SDK identities and current shared/project sources. Full192-byte800FDAB4 VAB-selection leaf checked for existing API reuse.",
+        "Shared spu_sequence_guest_pan uses current SEQ and borrowed voice-volume/delta callbacks. Shared spu_sequence_guest_set_voice_volume uses existing selected VM/VAB/cache owners; preserves protected/nonmatching voice skips, signed/wrapped arithmetic, zero handling, three pan stages, mono, two cache halfword writes and dirtybits.",
+        "tests.test_seq_pan_guest passes actual guest control10->pan->VM/cache path and stereo/extreme/zero/mono/protected/mismatched/signedcount cases.8 existing guest-table/EOF tests and9 projectdispatch tests pass; Debugx86 built.",
+        "Owned hidden muted longrun executed3872pan/VM calls without a failure hook, but its incorrect startupinitializer gate and repeatedINIT entries prevent stable-startup acceptance. Separate correctWHOUSE-initializer run completed240ready updates withINIT1,pan0; startupregression only. Fullmission,audibleQA,naturalEOF and finalconfiguration gates remain. No original-machine equivalence claim."
+      ]
+    },
+    "Guest MIDI controller operations": {
+      "kind": "Confirmed PsyQ guest-boundary family with scoped checks",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-seq-controller-family-v1.json binds full original MIPS/pseudocode for volume/expression/bank/RPN/reverb and program-volume selection,13projectroutes, current shared/project sources and tests.",
+        "Use current guest SEQ/VAB/VM/cache owners. Expression calls programvolume before reloading voiceinputs; volume stores its channelword after the VM call. Bank advances the cursor before delta. RPN counter truncates to8bits. Reverb uses a borrowed depthcallback, preserving project descriptor ownership.",
+        "Shared actual-controller/cache fixture and9projectdispatch tests pass; Debugx86 builds. Five NRPN value-only wrappers require raw argument12 from incomingSP+30, verified against original callee and producer window; pseudo a17 is not the ABI.",
+        "Owned hidden muted WHOUSE run114608 reaches240ready updates withINIT1 and no failurehooks; new13targetentries0. Startup regression only, no fullmission/audible/original-equivalence or finalconfiguration acceptance. NativeVAB set-program-volume branch remains outside these runtime checks."
+      ]
+    },
+    "Guest NRPN tone attributes": {
+      "kind": "Confirmed PsyQ guest-storage integration with explicit original repairs",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-seq-nrpn-attribute-v1.json binds full15NRPN originals, full tone getter/setter andADSR primitives, actual guest-storage APIs, projectABI adapters and scoped checks.",
+        "Guest byte/halfword partial copies preserve unassignedbytes and current pointer reload order. Numeric13-slot NRPN calls decode actual32-byte VagAtr value and args12; no host-pointer/gueststack emulation. Native VAB delegates existing typed operations and remains outside this runtime scope.",
+        "Project bug registry records sf-psyq-nrpn-private-adsr (original missing private initialization in11..14) and sf-shared-adsr-build-release-mode (shared translation omitted release bit5 and rate returnbits). Guest11/12 decodecurrent envelope first;13/14 retainpackedADSR. Existing common native NRPN profile is not reclassified or given new original acceptance.",
+        "Actual shared fixture passes105attribute/value cases and65536represented-bit ADSR pair checks.10projectdispatch tests pass; Debugx86 built. Owned hidden muted firstlevel162664 reaches240readyupdates withINIT1, newNRPN0; startupregression only. Fullmission,audibleQA,naturalEOF and finalconfiguration gates remain."
+      ]
+    },
+    "Guest SEQ tempo event": {
+      "kind": "Confirmed PsyQ guest SEQ callback integration",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-seq-meta-v1.json binds complete456-byte original800F4A54, shared guest operation, project numeric adapter and bounded checks.",
+        "Actual legacy parser fixture passes720parameter/alias combinations and3BREAK7 checks;11projectdispatch fixtures pass. No new native build/launch or gameplay/audio acceptance this step.",
+        "Existing guest table and clock rate remain owners; native scheduler representation is unchanged. Current tempo offset148 and scheduling fields82/84 follow original wrapping and strict rounding; initial140/countdown86 untouched."
+      ]
+    },
+    "Guest SEQ Data Entry and pitch bend": {
+      "kind": "Confirmed PsyQ guest-storage integration with explicit private-memory repair",
+      "notes": [
+        "SyphonFilter-xport/status/decomp/full-pass-v1/integration-seq-data-pitch-v1.json binds full original logic, current shared guest operations, numeric adapters and bounded fixtures. All37publishedSEQ callbacks now have numeric routes.",
+        "Data Entry retains original priorities, selector1/2 no-op effects and tone16->0 single invocation. Program fields copy partially with pointer reloads. Scoped original private-memory repair is registered as sf-psyq-data-entry-private-attributes; no equivalence claim.",
+        "Guest voice pitch retains signed counts and tone-index differences,63/64scaling, cached center/fine source, context/cache/dirty order. SsPitchFromNote constants match original12+128tables; valid products remain signed-positive. Native scheduler/VM ownership unchanged.",
+        "Five shared SEQ/NRPN/controller fixture modules and12projectdispatch tests pass; final pointer/count alias pitch probes pass; Debugx86 exit0. Owned hidden muted run149412 reaches240ready updates,INIT1,no failurehooks; all newSEQtallies0. Coldloadregression only; no gameplay/audio/finaltarget acceptance."
+      ]
+    },
+    "Recursive triangle packets": {
+      "kind": "Source-only native input extension provenance; not runtime acceptance",
+      "notes": [
+        "Vigilante8-xport/status/refactoring/plan.json native_clip_input: full current eight-function RCpoly C review; single recursive core projected to finite guest/native record domains, old four signatures retained; RCpolyNative typed input/vertices/nodes/OT added. Eight inverse projections and 779 unchanged other psx.c bodies checked. V8 replaces 28 guest scratch writes with initialized native fields. Final legacy scratch, native packets/GTE, x86/x64/Web clipping/rendering/compiler checks are pending under static-only migration."
+      ]
+    },
+    "Unsigned SquareRoot0": {
+      "kind": "Source-only unsigned input extension and consuming-game repair provenance, not runtime acceptance",
+      "notes": [
+        "Vigilante8-xport/status/bugfixes.json sqrt-unsigned-square-prefix-read; plan native_sqrt_unsigned32:1104B complete relevant originals reviewed,192positive coefficients match original384B, signed core inverse preserved with literal0mode,806other SDK bodies unchanged,3game vector calls migrated. Static(-32768,-32768) witness oldlength8/newPsyQapprox46336. No train/wide-root acceptance or native execution; final compiler/signed/unsigned/GTE/vector/platform checks pending."
       ]
     }
   }

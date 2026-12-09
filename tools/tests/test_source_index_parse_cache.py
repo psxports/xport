@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import subprocess
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -11,6 +12,21 @@ import source_index as index
 class ParseCacheTests(unittest.TestCase):
     def setUp(self):
         index._cached_functions.cache_clear()
+
+    def test_record_table_rows_survive_shared_formatter(self):
+        try:
+            formatter=index.find_formatter()
+        except ValueError:
+            self.skipTest('clang-format unavailable')
+        style=Path(index.__file__).resolve().parents[1]/'src/.clang-format'
+        source='void f(void){static const struct{int x;int y;} defaults[3]={\n{2,3},\n{0,4},\n{17,5},\n};}\n'
+        command=[str(formatter),'-style=file:'+str(style)]
+        once=subprocess.run(command,input=source,text=True,capture_output=True,check=True).stdout
+        twice=subprocess.run(command,input=once,text=True,capture_output=True,check=True).stdout
+        self.assertEqual(once,twice)
+        self.assertRegex(once,r'\{2, +3\},\n')
+        self.assertRegex(once,r'\{0, +4\},\n')
+        self.assertRegex(once,r'\{17, +5\},\n')
 
     def test_uncached_equivalence(self):
         examples = ('void f(void) { return; }',

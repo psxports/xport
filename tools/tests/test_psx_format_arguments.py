@@ -16,7 +16,10 @@ class TypedFormatterTests(unittest.TestCase):
         header = (ROOT / 'src/psx.h').read_text()
         start = header.index('        typedef enum PsxFormatArgumentKind')
         types = header[start:header.index('        uint32 psx_format_arguments(', start)]
-        body = function((ROOT / 'src/psx.c').read_text(), 'psx_format_arguments')
+        code = (ROOT / 'src/psx.c').read_text()
+        body = '\n'.join(function(code, name) for name in (
+            'psx_format_require_capacity', 'psx_format_arguments_internal',
+            'psx_format_arguments', 'psx_format_arguments_bounded', 'psx_format_arguments_count'))
         fixture = r'''
 #include <stdint.h>
 #include <stddef.h>
@@ -79,8 +82,28 @@ static void check(uint32 mode,const char *format,Args *args,const void *expected
     if(mode&1) memcpy(output,memory+0x2000,sizeof(output));
     assert(result==size && memcmp(output,expected,size)==0 && output[size]==0 && output[size+1]==0xA5);
     assert(args->position==args->count);
+    args->position=0;
+    memset(output,0xA5,sizeof(output)); memset(memory+0x2000,0xA5,sizeof(output));
+    assert(psx_format_arguments_bounded(dst,size+1,fmt,defs,next_argument,args)==size);
+    if(mode&1) memcpy(output,memory+0x2000,sizeof(output));
+    assert(memcmp(output,expected,size)==0 && output[size]==0 && output[size+1]==0xA5);
+    assert(args->position==args->count);
+    args->position=0;
+    assert(psx_format_arguments_count(fmt,defs,next_argument,args)==size);
+    assert(args->position==args->count);
 }
-static void rejected(int code) { (void)code; exit(73); }
+static uint8 capacity_output[8];
+static int capacity_failure;
+static void rejected(int code) {
+    unsigned n;
+    assert(code==SIGABRT);
+    if(capacity_failure) {
+        for(n=capacity_failure==2?1:0;n<sizeof(capacity_output);++n)
+            assert(capacity_output[n]==0xA5);
+        if(capacity_failure==2) assert(capacity_output[0]=='a');
+    }
+    exit(73);
+}
 int main(int argc,char **argv)
 {
     uint32 mode;
@@ -90,6 +113,21 @@ int main(int argc,char **argv)
     if(argc>1)
     {
         signal(SIGABRT,rejected); number(&args,0,PSX_FORMAT_SIGNED_WORD);
+        if(argv[1][0]=='!') {
+            const char *format=argv[1]+1;
+            uint32 capacity;
+            memset(capacity_output,0xA5,sizeof(capacity_output));
+            capacity_failure=!strcmp(format,"ab")?2:1;
+            capacity=!strcmp(format,"ab")?2:!strcmp(format,"%%")?1:!strcmp(format,"%5s")?4:0;
+            if(!strcmp(format,"%5s")) {
+                memset(&args,0,sizeof(args));args.count=1;
+                args.kinds[0]=PSX_FORMAT_STRING_REFERENCE;
+                args.values[0].reference=xport_host_ref("A");
+            }
+            psx_format_arguments_bounded(xport_host_ref(capacity_output),capacity,
+                xport_host_ref((void *)format),xport_host_ref(defaults),next_argument,&args);
+            return 99;
+        }
         psx_format_arguments(xport_guest_ref(0x80002000u),xport_host_ref(argv[1]),
             xport_host_ref(defaults),next_argument,&args); return 99;
     }
@@ -142,3 +180,7 @@ int main(int argc,char **argv)
             result = subprocess.run([str(folder / 'test.exe'), '%0529d'],
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
+            for value in ('!', '!ab', '!%%', '!%5s'):
+                result = subprocess.run([str(folder / 'test.exe'), value],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 73, result.stdout + result.stderr)

@@ -144,7 +144,7 @@ static uint32 spu_native_transfer_address(void *context, const void *source)
     return xport_guest_buffer_address((void *)source, 1u);
 }
 
-sint32 spu_bind_native_transfer_guest(const SpuNativeTransferGuestBinding *guest)
+static sint32 spu_bind_native_transfer_guest_core(const SpuNativeTransferGuestBinding *guest, PsxInterruptCallback dma_complete)
 {
     SpuTransferBinding binding;
     if (!guest)
@@ -167,10 +167,34 @@ sint32 spu_bind_native_transfer_guest(const SpuNativeTransferGuestBinding *guest
     binding.wait_until = spu_native_transfer_wait;
     binding.complete_event = spu_native_transfer_complete;
     binding.guest_address = spu_native_transfer_address;
+    binding.native_dma_complete = dma_complete;
     if (!spu_bind_transfer(&binding))
         return 0;
     native_transfer_binding = SPU_TRANSFER_GUEST;
     return 1;
+}
+
+sint32 spu_bind_native_transfer_guest(const SpuNativeTransferGuestBinding *guest)
+{
+    return spu_bind_native_transfer_guest_core(guest, NULL);
+}
+
+sint32 spu_bind_native_transfer_guest_dma(const SpuNativeTransferGuestBinding *guest, PsxInterruptCallback dma_complete)
+{
+    return spu_bind_native_transfer_guest_core(guest, dma_complete);
+}
+
+sint32 spu_set_native_transfer_dma_callback(PsxInterruptCallback callback)
+{
+    sint32 accepted = 0;
+    xport_audio_lock();
+    if (native_transfer_binding == SPU_TRANSFER_NATIVE && !transfer_failed && !transfer_pending && !transfer_operation.active)
+    {
+        transfer.native_dma_complete = callback;
+        accepted = 1;
+    }
+    xport_audio_unlock();
+    return accepted;
 }
 
 sint32 spu_transfer_failed(void)
@@ -254,6 +278,7 @@ static uint32 spu_write_source_span(const void *source, uint32 byte_count, sint3
 {
     uint32 blocks, rounded, guest;
     sint32 host_source;
+    PsxInterruptCallback dma_complete = NULL;
     if (byte_count > XPORT_SPU_WRITE_MAX_BYTES)
         byte_count = XPORT_SPU_WRITE_MAX_BYTES;
     if (!transfer.requested_mode || transfer_failed || !source)
@@ -312,10 +337,47 @@ static uint32 spu_write_source_span(const void *source, uint32 byte_count, sint3
     {
         transfer_pending = 0;
         *transfer.completion = 1u;
+        if (blocks && *transfer.normalized_mode == 0u)
+            dma_complete = transfer.native_dma_complete;
     }
     if (*transfer.requested_mode == 1u && transfer_operation.active)
         xport_device_trace_complete(&transfer_operation, 1);
+    if (dma_complete)
+    {
+        /* finish the old operation before callbacks can submit another transfer */
+        if (transfer_operation.active)
+            xport_device_trace_complete(&transfer_operation, 1);
+        dma_complete();
+    }
     return byte_count;
+}
+
+void spu_transfer_guest_dma(const SpuTransferGuestDmaBinding *binding, void (*dispatch)(uint32 target, uint32 argument))
+{
+    uint32 port, count, callback;
+    if (!r_u32(binding->direction))
+    {
+        volatile uint32 delay = 13u;
+        for (count = 0u; count < 60u; ++count)
+            delay *= 13u;
+    }
+    port = r_u32(binding->port_pointer);
+    w_u16(port + 426u, r_u16(port + 426u) & 0xFFCFu);
+    if (r_u16(port + 426u) & 0x30u)
+    {
+        count = 1u;
+        while (count < 0xF01u)
+        {
+            if (!(r_u16(port + 426u) & 0x30u))
+                break;
+            ++count;
+        }
+    }
+    callback = r_u32(binding->callback);
+    if (callback)
+        dispatch(r_u32(binding->callback), 0xF0000000u);
+    else
+        DeliverEvent(0xF0000009u, 0x20u);
 }
 
 static uint32 spu_write_source(const void *source, uint32 byte_count, sint32 allow_host)
@@ -625,9 +687,6 @@ static sint32 spu_reverb_work_occupied(uint32 units)
         if (base >= boundary || boundary < base + heap.entries[2u * i + 1u])
             return 1;
     }
-#ifndef NDEBUG
-    fprintf(stderr, "Invalid SPU heap while checking reverb work area\n");
-#endif
     abort();
 }
 
@@ -1059,6 +1118,8 @@ typedef struct LIBSND_STATE
     sint32 tick_mode;
     sint32 ticks_running;
     sint32 vab_transfer_complete;
+    uint32 vab_partial_remaining;
+    sint16 vab_partial_bank;
     uint8 cd_mode;
     uint8 cd_filter_file;
     uint8 cd_filter_channel;
@@ -1146,11 +1207,6 @@ uint16 _spu_note2pitch(uint16 center_note, uint16 center_fine, uint16 note, uint
     uint32 pitch;
     if (index >= 192)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "_spu_note2pitch: Pitch table index out of range: %u\n", index);
-#else
-        (void)0;
-#endif
         abort();
     }
     pitch = spu_note_pitch_table[index];
@@ -1184,6 +1240,8 @@ uint32 _SsUtBuildADSR(const uint16 *fields, uint16 *first, uint16 *second)
     uint32 result;
     if (fields[8] != 0)
         mode |= 0x4000;
+    if (fields[7] != 0)
+        mode |= 0x20;
     attack_mode = fields[5] != 0 ? 0xFFFF8000u : 0;
     attack = (fields[0] << 8) & 0x7F00;
     decay = (fields[1] << 4) & 0xF0;
@@ -1191,8 +1249,8 @@ uint32 _SsUtBuildADSR(const uint16 *fields, uint16 *first, uint16 *second)
     sustain = (fields[3] << 6) & 0x1FC0;
     release = fields[4] & 31;
     *first = attack_mode | attack | decay | level;
-    result = mode | sustain;
-    *second = result | release;
+    result = mode | sustain | release;
+    *second = result;
     return result;
 }
 
@@ -1708,6 +1766,8 @@ static sint32 spu_mmio_common_writable(uint32 address)
         case 0x1F801D92:
         case 0x1F801D94:
         case 0x1F801D96:
+        case 0x1F801D9Cu:
+        case 0x1F801D9Eu:
         case 0x1F801DAAu:
         case 0x1F801DA4u:
         case 0x1F801DB0u:
@@ -1764,9 +1824,6 @@ sint32 spu_mmio_write(void *user, uint32 physical_address, uint32 width, uint32 
     {
         if ((addresses[index] == 0x1F801D80u || addresses[index] == 0x1F801D82u || (addresses[index] < 0x1F801D80 && (addresses[index] & 15) < 4)) && (values[index] & 0x8000u))
         {
-#ifndef NDEBUG
-            fprintf(stderr, "xport_spu_write unsupported volume sweep address=%08X value=%04X\n", addresses[index], values[index]);
-#endif
             goto finish;
         }
         if (addresses[index] == 0x1F801DA8u && spu.mmio_fifo_count == 32u)
@@ -1865,6 +1922,10 @@ sint32 spu_mmio_write(void *user, uint32 physical_address, uint32 width, uint32 
                 break;
             case 0x1F801D96:
                 spu.noise_mask = (spu.noise_mask & 0xFFFF) | ((uint32)values[index] << 16);
+                break;
+            case 0x1F801D9Cu:
+            case 0x1F801D9Eu:
+                // end flags remain owned by key-on and sample playback
                 break;
             case 0x1F801D80u:
                 spu.master_left = (sint16)values[index];
@@ -2038,9 +2099,6 @@ SpuVoiceState *spu_vm_voice(uint32 voice)
 {
     if (voice >= SPU_VOICE_COUNT)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "Invalid native SPU voice %u\n", voice);
-#endif
         abort();
     }
     return native_vm.voices + voice;
@@ -2065,6 +2123,7 @@ static void libsnd_reset(void)
     libsnd.streaming = streaming;
     libsnd.next_sound_ram_address = 0x1010;
     libsnd.vab_transfer_complete = 1;
+    libsnd.vab_partial_bank = -1;
     libsnd.cd.track = -1;
     libsnd.cd.mix.val0 = 255;
     libsnd.cd.mix.val2 = 255;
@@ -2354,12 +2413,71 @@ sint16 spu_vab_trans_body_with_dma_tail(const uint8 *body, uint32 body_bytes, ui
     return spu_vab_trans_body_span(body, body_bytes, source_capacity, bank, 1);
 }
 
+sint16 spu_vab_trans_body_partly_native(const uint8 *body, uint32 body_bytes, sint16 bank)
+{
+    sint16 result = -1;
+    VAB_BANK *entry;
+    uint32 count, start;
+    xport_audio_lock();
+    if (!libsnd.initialized || native_transfer_binding != SPU_TRANSFER_NATIVE || !body || bank < 0 || bank >= VAB_BANK_COUNT)
+        goto failed;
+    entry = libsnd.banks + bank;
+    if (!entry->valid || entry->transferred)
+        goto failed;
+    if (!libsnd.vab_partial_remaining)
+    {
+        libsnd.vab_partial_bank = bank;
+        libsnd.vab_partial_remaining = entry->body_size;
+        SpuSetTransferMode(0);
+        if (!SpuSetTransferStartAddr(entry->body_address))
+        {
+            libsnd.vab_partial_remaining = 0;
+            libsnd.vab_partial_bank = -1;
+            goto failed;
+        }
+    }
+    if (libsnd.vab_partial_bank != bank)
+        goto failed;
+    count = libsnd.vab_partial_remaining < body_bytes ? libsnd.vab_partial_remaining : body_bytes;
+    start = (uint32)spu_native_transfer_state->address_units << SPU_RAM_ADDRESS_SHIFT;
+    if (count > 0x7EFF0u || start >= SPU_RAM_SIZE || ((count + 63u) & ~63u) > SPU_RAM_SIZE - start)
+        goto failed;
+    spu_native_transfer_state->completion = 0;
+    spu_write_source_span(body, count, 1, 0, 0);
+    if (transfer_failed)
+    {
+        abort();
+    }
+    spu_native_transfer_state->address_units = (uint16)_spu_FsetRXXa(-1, start + count);
+    if (!spu_native_transfer_state->completion_callback)
+        spu_native_transfer_state->completion = 0;
+    libsnd.vab_partial_remaining -= count;
+    libsnd.vab_transfer_complete = 1;
+    if (libsnd.vab_partial_remaining)
+        result = -2;
+    else
+    {
+        libsnd.vab_partial_bank = -1;
+        entry->transferred = 1;
+        result = bank;
+    }
+    xport_audio_unlock();
+    return result;
+failed:
+    if (native_transfer_binding == SPU_TRANSFER_NATIVE)
+        spu_native_transfer_state->completion = 1;
+    xport_audio_unlock();
+    return -1;
+}
+
 void spu_vab_reset_native(void)
 {
     xport_audio_lock();
     memset(libsnd.banks, 0, sizeof(libsnd.banks));
     libsnd.next_sound_ram_address = 0x1010;
     libsnd.vab_transfer_complete = 1;
+    libsnd.vab_partial_remaining = 0;
+    libsnd.vab_partial_bank = -1;
     xport_audio_unlock();
 }
 
@@ -2402,6 +2520,11 @@ uint32 spu_vab_close_sticky(sint16 bank)
         libsnd.vab_transfer_complete = 1;
     }
     SpuFree(entry->body_address);
+    if (libsnd.vab_partial_bank == bank)
+    {
+        libsnd.vab_partial_remaining = 0;
+        libsnd.vab_partial_bank = -1;
+    }
     memset(entry, 0, sizeof(*entry));
     result = 0;
     for (index = 0; index < VAB_BANK_COUNT; ++index)
@@ -2418,6 +2541,11 @@ void SsVabClose(sint16 bank)
     xport_audio_lock();
     if (bank >= 0 && bank < VAB_BANK_COUNT && libsnd.banks[bank].valid)
     {
+        if (libsnd.vab_partial_bank == bank)
+        {
+            libsnd.vab_partial_remaining = 0;
+            libsnd.vab_partial_bank = -1;
+        }
         memset(libsnd.banks + bank, 0, sizeof(libsnd.banks[bank]));
         // Reclaim the free tail without moving any live sample data
         for (index = 0; index < VAB_BANK_COUNT; ++index)
@@ -2469,9 +2597,6 @@ SpuVabNativeView spu_vab_native_current(void)
     SpuVabNativeView view;
     if (!spu_vab_native_view((sint16)spu_vm_state()->note.bank, &view))
     {
-#ifndef NDEBUG
-        fprintf(stderr, "PsyQ native VAB context has no open bank\n");
-#endif
         abort();
     }
     return view;
@@ -2491,9 +2616,6 @@ SpuVabNativeView spu_vm_native_bank(void)
     bank = (sint16)r_u8(binding.context + 1);
     if (!spu_vab_native_view(bank, &view))
     {
-    #ifndef NDEBUG
-        fprintf(stderr, "PsyQ native VAB context has no open bank\n");
-    #endif
         abort();
     }
     return view;
@@ -2703,9 +2825,6 @@ void spu_sequence_stream_bind(SpuSequenceStream *stream, const uint8 *data, uint
 {
     if (!stream || !data || !size)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "PsyQ native SEQ: Missing sequence data span\n");
-#endif
         abort();
     }
     memset(stream, 0, sizeof(*stream));
@@ -2717,9 +2836,6 @@ void spu_sequence_stream_clear(SpuSequenceStream *stream)
 {
     if (!stream)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "PsyQ native SEQ: Missing sequence stream\n");
-#endif
         abort();
     }
     memset(stream, 0, sizeof(*stream));
@@ -2729,9 +2845,6 @@ uint8 spu_sequence_stream_byte(const SpuSequenceStream *stream, uint32 offset)
 {
     if (!stream || !stream->data || offset >= stream->size)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "PsyQ native SEQ: Read outside sequence data span\n");
-#endif
         abort();
     }
     return stream->data[offset];
@@ -2810,11 +2923,6 @@ uint32 spu_sequence_scheduler_data_entry(SpuSequenceSchedulerTrack *record, sint
                     kind = record->nrpn_parameter;
                     if (kind >= command_count)
                     {
-#ifndef NDEBUG
-                        fprintf(stderr, "PsyQ native SEQ: Tone command outside table: %u\n", kind);
-#else
-                        (void)0;
-#endif
                         abort();
                     }
                     target = &commands[kind];
@@ -2831,11 +2939,6 @@ uint32 spu_sequence_scheduler_data_entry(SpuSequenceSchedulerTrack *record, sint
             kind = record->nrpn_parameter;
             if (kind >= command_count)
             {
-#ifndef NDEBUG
-                fprintf(stderr, "PsyQ native SEQ: Tone command outside table: %u\n", kind);
-#else
-                (void)0;
-#endif
                 abort();
             }
             target = &commands[kind];
@@ -3264,9 +3367,6 @@ void xport_libsnd_bind_sequence_table(uint32 table_address)
 {
     if (!table_address || !psx_addr(table_address, 4u))
     {
-#ifndef NDEBUG
-        fprintf(stderr, "Invalid libsnd sequence table binding %08X\n", table_address);
-#endif
         abort();
     }
     xport_audio_lock();
@@ -3278,9 +3378,6 @@ void xport_libsnd_bind_sequence_handlers(uint32 table_address)
 {
     if (!table_address || !psx_addr(table_address, 68u))
     {
-#ifndef NDEBUG
-        fprintf(stderr, "Invalid libsnd sequence handler binding %08X\n", table_address);
-#endif
         abort();
     }
     xport_audio_lock();
@@ -3292,9 +3389,6 @@ void xport_libsnd_bind_sequence_mark_table(uint32 table_address)
 {
     if (!table_address || !psx_addr(table_address, 4u))
     {
-#ifndef NDEBUG
-        fprintf(stderr, "Invalid libsnd sequence mark table binding %08X\n", table_address);
-#endif
         abort();
     }
     xport_audio_lock();
@@ -3357,9 +3451,6 @@ void xport_libsnd_bind_voice_volume(uint32 volume_address, uint32 flags_address)
 {
     if (!volume_address || !flags_address || !psx_addr(volume_address, 16u * (SPU_VOICE_COUNT - 1u) + 4u) || !psx_addr(flags_address, SPU_VOICE_COUNT))
     {
-#ifndef NDEBUG
-        fprintf(stderr, "Invalid libsnd voice volume binding %08X/%08X\n", volume_address, flags_address);
-#endif
         abort();
     }
     xport_audio_lock();
@@ -3440,18 +3531,12 @@ void SsQueueRegisters(sint32 voice, SndRegisterAttr *attributes)
     uint32 all;
     if ((uint32)voice >= SPU_VOICE_COUNT || !attributes)
     {
-    #ifndef NDEBUG
-        fprintf(stderr, "Invalid SsQueueRegisters voice/attributes\n");
-    #endif
         abort();
     }
     xport_audio_lock();
     if (!libsnd.voice_volume_address || !libsnd.voice_update_flags_address || !psx_addr(libsnd.voice_volume_address, 16u * (SPU_VOICE_COUNT - 1u) + 12u))
     {
         xport_audio_unlock();
-    #ifndef NDEBUG
-        fprintf(stderr, "SsQueueRegisters requires the deferred voice cache binding\n");
-    #endif
         abort();
     }
     base = libsnd.voice_volume_address + 16u * (uint32)voice;
@@ -3518,9 +3603,6 @@ sint32 SsVoiceCheck(uint32 voice, sint32 bank_program, sint16 note)
     if (!libsnd.vm_guest.voices)
     {
         xport_audio_unlock();
-    #ifndef NDEBUG
-        fprintf(stderr, "SsVoiceCheck requires the voice record binding\n");
-    #endif
         abort();
     }
     record = libsnd.vm_guest.voices + 54u * voice;
@@ -3558,9 +3640,6 @@ sint32 SsUtSetDetVVol(uint16 voice, sint16 left, sint16 right)
     if (!libsnd.voice_volume_address || !libsnd.voice_update_flags_address)
     {
         xport_audio_unlock();
-    #ifndef NDEBUG
-        fprintf(stderr, "SsUtSetDetVVol requires the deferred voice volume binding\n");
-    #endif
         abort();
     }
     values = libsnd.voice_volume_address + 16u * voice;
@@ -3578,9 +3657,6 @@ void xport_libsnd_bind_voice_limits(uint32 protection_address, uint32 count_addr
 {
     if ((protection_address && !psx_addr(protection_address, 4u)) || (count_address && !psx_addr(count_address, 1u)))
     {
-#ifndef NDEBUG
-        fprintf(stderr, "Invalid libsnd voice limit binding %08X/%08X\n", protection_address, count_address);
-#endif
         abort();
     }
     xport_audio_lock();
@@ -3610,9 +3686,6 @@ static sint16 libsnd_voice_count(void)
 #endif
     if (count > SPU_VOICE_COUNT)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "Unsupported libsnd voice count %d\n", count);
-#endif
         abort();
     }
     return count > 0 ? count : 0;
@@ -3656,9 +3729,6 @@ uint32 SsVoKeyOn(uint32 bank_program, uint32 note_fine, uint16 left, uint16 righ
     if (left > 127u || right > 127u)
     {
         xport_audio_unlock();
-#ifndef NDEBUG
-        fprintf(stderr, "SsVoKeyOn volume above127 is not implemented\n");
-#endif
         abort();
     }
     for (tone_index = 0; tone_index < program_entry->tone_count; ++tone_index)
@@ -3674,9 +3744,6 @@ uint32 SsVoKeyOn(uint32 bank_program, uint32 note_fine, uint16 left, uint16 righ
         if (tone->sample == 255)
         {
             xport_audio_unlock();
-#ifndef NDEBUG
-            fprintf(stderr, "SsVoKeyOn noise tone is not implemented\n");
-#endif
             abort();
         }
         protection = libsnd_voice_protection();
@@ -4212,11 +4279,21 @@ static uint32 spu_set_pending_mask_locked(sint32 mode, uint32 mask, uint16 pendi
 
 static uint32 spu_set_register_mask(sint32 mode, uint32 mask, uint32 low_address)
 {
-    uint16 low = r_u16(low_address);
-    uint16 high = r_u16(low_address + 2);
+#if defined(XPORT_NATIVE_VM) && XPORT_NATIVE_VM
+    const sint32 native = 0;
+#else
+    const sint32 native = 1;
+#endif
+    uint16 low, high;
+    xport_audio_lock();
+    low = spu_reset_read(low_address, native);
+    high = spu_reset_read(low_address + 2, native);
     uint32 result = low | ((uint32)(high & 255) << 16);
     if (mode != 0 && mode != 1 && mode != 8)
+    {
+        xport_audio_unlock();
         return result;
+    }
     if (mode == 8)
     {
         low = mask;
@@ -4235,8 +4312,9 @@ static uint32 spu_set_register_mask(sint32 mode, uint32 mask, uint32 low_address
         high &= ~((mask >> 16) & 255);
         result &= ~mask;
     }
-    w_u16(low_address, low);
-    w_u16(low_address + 2, high);
+    spu_reset_write(low_address, low, native);
+    spu_reset_write(low_address + 2, high, native);
+    xport_audio_unlock();
     return result & SPU_ALLCH;
 }
 
@@ -4265,6 +4343,8 @@ uint32 SpuSetReverbVoice(sint32 on_off, uint32 voice_bit)
 uint32 SpuSetReverbVoice(sint32 on_off, uint32 voice_bit)
 {
     uint32 result;
+    if (on_off == 8)
+        return spu_set_register_mask(on_off, voice_bit, 0x1F801D98);
     xport_audio_lock();
     if (on_off != 8 && spu_key_guest_addresses[0] == 0u && (spu_key_control->event_mode & 1u) != 0u)
         result = spu_set_pending_mask_locked(on_off, voice_bit, spu_key_control->reverb_mask, 8u);
@@ -4440,11 +4520,6 @@ sint32 SpuClearReverbWorkArea(sint32 mode)
 #if defined(XPORT_NATIVE_VM) && XPORT_NATIVE_VM
 static void libsnd_native_fail(const char *operation)
 {
-    #ifndef NDEBUG
-    fprintf(stderr, "Unimplemented native PsyQ operation: %s\n", operation);
-    #else
-    (void)operation;
-    #endif
     abort();
 }
 
@@ -5669,7 +5744,11 @@ static sint16 ima_decode_nibble(IMA_ADPCM_STREAM *stream, sint32 channel, uint8 
 }
 
 #ifdef AP_WEB
-EM_JS(uint32, web_music_size, (const char *key), { return Module.xportManifest.music[UTF8ToString(key)] ?.size || 0; });
+EM_JS(uint32, web_music_size, (const char *key), {
+    const name = UTF8ToString(key);
+    const asset = name.startsWith('VOICE/') ? (Module.xportManifest.voice || {})[name.slice(6)] : Module.xportManifest.music[name];
+    return asset ?.size || 0;
+});
 
 EM_JS(sint32, web_music_open, (const char *key, uint8 *data), {
     const state = Module.xportMusicOpen(UTF8ToString(key));
@@ -5847,19 +5926,20 @@ static uint8 *cd_track_load(const char *path, uint32 *size, FILE **opened_file)
 {
     *opened_file = 0;
 #ifdef AP_WEB
-    if (strncmp(path, "MUSIC/", 6) == 0)
+    if (strncmp(path, "MUSIC/", 6) == 0 || strncmp(path, "VOICE/", 6) == 0)
     {
         char key[256];
         size_t path_length = strlen(path);
         const char *extension = strrchr(path, '.');
         size_t key_length;
         uint32 length;
-        if (path_length < 10 || strncmp(path, "MUSIC/", 6) != 0 || extension == 0 || (strcmp(extension, ".WAV") != 0 && strcmp(extension, ".XA") != 0 && strcmp(extension, ".VAG") != 0))
+        if (path_length < 10 || extension == 0 || (strcmp(extension, ".WAV") != 0 && strcmp(extension, ".XA") != 0 && strcmp(extension, ".VAG") != 0))
             return 0;
-        key_length = (size_t)(extension - (path + 6));
+        const char *key_start = strncmp(path, "VOICE/", 6) == 0 ? path : path + 6;
+        key_length = (size_t)(extension - key_start);
         if (key_length == 0 || key_length >= sizeof(key))
             return 0;
-        memcpy(key, path + 6, key_length);
+        memcpy(key, key_start, key_length);
         key[key_length] = 0;
         length = web_music_size(key);
         uint8 *data = length ? (uint8 *)calloc(1, length) : 0;
@@ -6107,9 +6187,6 @@ static uint32 cd_file_decode(CD_AUDIO_STATE *cd, sint16 *output, uint32 count)
         cd->file_pending = 0;
         if (available < 0 || !cd_file_stream_open(stream, cd->data, stream->file_size, cd->file_xa))
         {
-#if defined(_DEBUG) || defined(AP_WEB)
-            fprintf(stderr, "Music stream could not start\n");
-#endif
             stream->total_frames = stream->decoded_frames = 0;
             cd->repeat = 0;
             return 0;
@@ -8142,9 +8219,6 @@ static sint32 cd_xa_accept_sector_locked(const uint8 raw[2352])
         cd_xa.identity_channel = raw[17];
         if (xa_decode_sector(&cd_xa.decoder, raw, decoded, XA_MAX_SECTOR_FRAMES, &frames) != XA_OK)
         {
-#ifndef NDEBUG
-            fprintf(stderr, "Unsupported or malformed XA sector at LBA %u, coding %02X\n", libsnd.cd.xa_file ? libsnd.cd.xa_file_first + libsnd.cd.xa_file_next - 1u : cd_sector_cursor - 1u, raw[19]);
-#endif
             if (libsnd.cd.xa_file)
             {
                 cd_xa.error = 1;
@@ -8696,20 +8770,15 @@ sint32 CdInit(void)
             break;
     }
     if (!value)
-    #ifndef NDEBUG
-        fprintf(stderr, "CdInit: Init failed\n");
-    #else
-        (void)0;
-    #endif
 #else
     xport_audio_lock();
     value = CdInit_locked();
     xport_audio_unlock();
 #endif
-    if (value)
-    {
-        cd_initialize_audio_device();
-    }
+        if (value)
+        {
+            cd_initialize_audio_device();
+        }
     return value;
 }
 
@@ -9268,11 +9337,6 @@ void spu_sequence_scheduler_tempo_ramp(SpuSequenceScheduler *scheduler, sint16 s
     numerator *= 10;
     if (denominator == 0)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ tempo ramp division by zero at 80075F1C\n");
-#else
-        (void)0;
-#endif
         abort();
     }
     value = numerator / denominator;
@@ -9293,52 +9357,80 @@ void spu_sequence_scheduler_tempo_ramp(SpuSequenceScheduler *scheduler, sint16 s
     return;
 }
 
-uint32 spu_sequence_scheduler_tick_mode(SpuSequenceScheduler *scheduler, SpuSequenceClock *clock, uint32 mode, uint32 video)
+typedef struct
 {
-    sint32 selected;
-    uint32 result;
-    if ((mode & 0x1000) != 0)
-    {
-        clock->manual = 1;
-        clock->mode = mode & 0xFFF;
-    }
-    else
-    {
-        clock->manual = 0;
-        clock->mode = (sint32)mode;
-    }
-    selected = clock->mode;
+    uint32 rate, result;
+    sint32 mode;
+    uint32 rewrite_mode;
+} SEQUENCE_TICK_SELECTION;
+
+static SEQUENCE_TICK_SELECTION sequence_tick_selection(sint32 selected, uint32 video)
+{
+    SEQUENCE_TICK_SELECTION selection = {0, 0, selected, 0};
     if (selected >= 6)
     {
-        scheduler->rate = (uint32)selected;
-        return 0;
+        selection.rate = (uint32)selected;
+        return selection;
     }
     switch (selected)
     {
         case 4:
-            scheduler->rate = 50;
-            clock->mode = video == 1 ? 5 : 50;
-            return 5;
+            selection.rate = 50;
+            selection.mode = video == 1 ? 5 : 50;
+            selection.result = 5;
+            selection.rewrite_mode = 1;
+            break;
         case 1:
-            scheduler->rate = 60;
-            result = video == 0 ? 5 : 60;
-            clock->mode = result;
-            return result;
+            selection.rate = 60;
+            selection.result = video == 0 ? 5 : 60;
+            selection.mode = (sint32)selection.result;
+            selection.rewrite_mode = 1;
+            break;
         case 3:
-            scheduler->rate = 120;
-            return 120;
+            selection.rate = selection.result = 120;
+            break;
         case 2:
-            scheduler->rate = 240;
-            return 240;
+            selection.rate = selection.result = 240;
+            break;
         case 0:
         case 5:
-            result = video == 1 ? 50 : 60;
-            scheduler->rate = result;
-            return result;
+            selection.rate = selection.result = video == 1 ? 50 : 60;
+            break;
         default:
-            scheduler->rate = 60;
-            return 60;
+            selection.rate = selection.result = 60;
+            break;
     }
+    return selection;
+}
+
+uint32 spu_sequence_clock_tick_mode(SpuSequenceClock *clock, uint32 *rate, uint32 mode, uint32 video)
+{
+    SEQUENCE_TICK_SELECTION selection;
+    clock->manual = (mode & 0x1000u) != 0;
+    clock->mode = clock->manual ? (sint32)(mode & 0xFFFu) : (sint32)mode;
+    selection = sequence_tick_selection(clock->mode, video);
+    *rate = selection.rate;
+    if (selection.rewrite_mode)
+        clock->mode = selection.mode;
+    return selection.result;
+}
+
+uint32 spu_sequence_scheduler_tick_mode(SpuSequenceScheduler *scheduler, SpuSequenceClock *clock, uint32 mode, uint32 video)
+{
+    return spu_sequence_clock_tick_mode(clock, &scheduler->rate, mode, video);
+}
+
+uint32 spu_sequence_guest_tick_mode(const SpuSequenceGuestClockBinding *binding, uint32 mode, uint32 video)
+{
+    SEQUENCE_TICK_SELECTION selection;
+    uint32 manual = (mode & 0x1000u) != 0;
+    w_u32(binding->manual, manual);
+    w_u32(binding->mode, manual ? mode & 0xFFFu : mode);
+    selection = sequence_tick_selection(r_s32(binding->mode), video);
+    w_u32(binding->rate, selection.rate);
+    if (selection.rewrite_mode)
+        w_u32(binding->mode, (uint32)selection.mode);
+    return selection.result;
 }
 
 uint32 spu_sequence_scheduler_volume(SpuSequenceScheduler *scheduler, sint16 sequence, sint16 separation, uint8 value, SpuSequenceVoiceVolumeSet set_voice_volume, SpuSequenceHandler read_delta)
@@ -9561,11 +9653,6 @@ uint32 spu_sequence_scheduler_control_change(SpuSequenceScheduler *scheduler, si
     record->stream.cursor = (uint32)(cursor + 1);
     if (record->stream.data == NULL || cursor >= record->stream.size || 1u > record->stream.size - cursor)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 1, size %u\n", cursor, record->stream.size);
-#else
-        (void)0;
-#endif
         abort();
     }
     value = record->stream.data[cursor];
@@ -9618,43 +9705,23 @@ uint32 spu_sequence_scheduler_meta_event(SpuSequenceScheduler *scheduler, sint16
     record->stream.cursor = (uint32)(cursor + 1);
     if (record->stream.data == NULL || cursor >= record->stream.size || 1u > record->stream.size - cursor)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 1, size %u\n", cursor, record->stream.size);
-#else
-        (void)0;
-#endif
         abort();
     }
     high = record->stream.data[cursor];
     record->stream.cursor = (uint32)(cursor + 2);
     if (record->stream.data == NULL || cursor >= record->stream.size || 2u > record->stream.size - cursor)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 2, size %u\n", cursor, record->stream.size);
-#else
-        (void)0;
-#endif
         abort();
     }
     middle = record->stream.data[cursor + 1];
     record->stream.cursor = (uint32)(cursor + 3);
     if (record->stream.data == NULL || cursor >= record->stream.size || 3u > record->stream.size - cursor)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 3, size %u\n", cursor, record->stream.size);
-#else
-        (void)0;
-#endif
         abort();
     }
     microseconds = (high << 16) | (middle << 8) | record->stream.data[cursor + 2];
     if (microseconds == 0)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: Sequence tempo division by zero at 80073AA4\n");
-#else
-        (void)0;
-#endif
         abort();
     }
     tempo = 60000000 / microseconds;
@@ -9667,11 +9734,6 @@ uint32 spu_sequence_scheduler_meta_event(SpuSequenceScheduler *scheduler, sint16
     {
         if (product == 0)
         {
-#ifndef NDEBUG
-            fprintf(stderr, "P2: Sequence tempo division by zero at 80073B24\n");
-#else
-            (void)0;
-#endif
             abort();
         }
         quotient = (600 * rate) / product;
@@ -9684,11 +9746,6 @@ uint32 spu_sequence_scheduler_meta_event(SpuSequenceScheduler *scheduler, sint16
         numerator = 10 * product;
         if (denominator == 0)
         {
-#ifndef NDEBUG
-            fprintf(stderr, "P2: Sequence tempo division by zero at 80073B68\n");
-#else
-            (void)0;
-#endif
             abort();
         }
         quotient = numerator / denominator;
@@ -9713,11 +9770,6 @@ static uint32 spu_sequence_read_event(SpuSequenceScheduler *scheduler, sint16 se
     record->stream.cursor = (uint32)(cursor + 1);
     if (record->stream.data == NULL || cursor >= record->stream.size || 1u > record->stream.size - cursor)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 1, size %u\n", cursor, record->stream.size);
-#else
-        (void)0;
-#endif
         abort();
     }
     event = record->stream.data[cursor];
@@ -9733,22 +9785,12 @@ static uint32 spu_sequence_read_event(SpuSequenceScheduler *scheduler, sint16 se
                 record->stream.cursor = (uint32)(cursor + 1);
                 if (record->stream.data == NULL || cursor >= record->stream.size || 1u > record->stream.size - cursor)
                 {
-#ifndef NDEBUG
-                    fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 1, size %u\n", cursor, record->stream.size);
-#else
-                    (void)0;
-#endif
                     abort();
                 }
                 event = record->stream.data[cursor];
                 record->stream.cursor = (uint32)(cursor + 2);
                 if (record->stream.data == NULL || cursor >= record->stream.size || 2u > record->stream.size - cursor)
                 {
-#ifndef NDEBUG
-                    fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 2, size %u\n", cursor, record->stream.size);
-#else
-                    (void)0;
-#endif
                     abort();
                 }
                 velocity = record->stream.data[cursor + 1];
@@ -9762,11 +9804,6 @@ static uint32 spu_sequence_read_event(SpuSequenceScheduler *scheduler, sint16 se
                 record->stream.cursor = (uint32)(cursor + 1);
                 if (record->stream.data == NULL || cursor >= record->stream.size || 1u > record->stream.size - cursor)
                 {
-#ifndef NDEBUG
-                    fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 1, size %u\n", cursor, record->stream.size);
-#else
-                    (void)0;
-#endif
                     abort();
                 }
                 event = record->stream.data[cursor];
@@ -9783,11 +9820,6 @@ static uint32 spu_sequence_read_event(SpuSequenceScheduler *scheduler, sint16 se
                 record->stream.cursor = (uint32)(cursor + 1);
                 if (record->stream.data == NULL || cursor >= record->stream.size || 1u > record->stream.size - cursor)
                 {
-#ifndef NDEBUG
-                    fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 1, size %u\n", cursor, record->stream.size);
-#else
-                    (void)0;
-#endif
                     abort();
                 }
                 event = record->stream.data[cursor];
@@ -9805,11 +9837,6 @@ static uint32 spu_sequence_read_event(SpuSequenceScheduler *scheduler, sint16 se
             record->stream.cursor = (uint32)(cursor + 2);
             if (record->stream.data == NULL || cursor >= record->stream.size || 2u > record->stream.size - cursor)
             {
-#ifndef NDEBUG
-                fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 2, size %u\n", cursor, record->stream.size);
-#else
-                (void)0;
-#endif
                 abort();
             }
             velocity = record->stream.data[cursor + 1];
@@ -9934,11 +9961,6 @@ uint32 spu_sequence_scheduler_pitch_bend(SpuSequenceScheduler *scheduler, sint16
     channel = record->channel;
     if (record->stream.data == NULL || cursor >= record->stream.size || 1u > record->stream.size - cursor)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 1, size %u\n", cursor, record->stream.size);
-#else
-        (void)0;
-#endif
         abort();
     }
     bend = record->stream.data[cursor];
@@ -10302,6 +10324,15 @@ SpuSequenceCallbacks *spu_sequence_callbacks(void)
     return &sequence_callbacks;
 }
 
+void spu_sequence_set_mark_callback(sint16 sequence, sint16 track, SpuSequenceMarkCallback callback)
+{
+    if (sequence < 0 || sequence >= 32 || track < 0 || track >= 16)
+    {
+        abort();
+    }
+    sequence_callbacks.marks[sequence][track] = callback;
+}
+
 void spu_sequence_clear_marks(void)
 {
     memset(sequence_callbacks.marks, 0, sizeof(sequence_callbacks.marks));
@@ -10312,9 +10343,6 @@ void spu_sequence_dispatch_mark(sint16 sequence, sint16 track, sint16 value)
     SpuSequenceMarkCallback callback;
     if (sequence < 0 || sequence >= 32 || track < 0 || track >= 16)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "PsyQ native SEQ: Invalid mark callback index\n");
-#endif
         abort();
     }
     callback = sequence_callbacks.marks[sequence][track];
@@ -10391,43 +10419,23 @@ uint32 spu_sequence_scheduler_initialize_track(SpuSequenceScheduler *scheduler, 
     record->stream.cursor = (uint32)(cursor + 1);
     if (record->stream.data == NULL || cursor >= record->stream.size || 1u > record->stream.size - cursor)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 1, size %u\n", cursor, record->stream.size);
-#else
-        (void)0;
-#endif
         abort();
     }
     high = record->stream.data[cursor];
     record->stream.cursor = (uint32)(cursor + 2);
     if (record->stream.data == NULL || cursor >= record->stream.size || 2u > record->stream.size - cursor)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 2, size %u\n", cursor, record->stream.size);
-#else
-        (void)0;
-#endif
         abort();
     }
     middle = record->stream.data[cursor + 1];
     record->stream.cursor = (uint32)(cursor + 3);
     if (record->stream.data == NULL || cursor >= record->stream.size || 3u > record->stream.size - cursor)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ stream read outside buffer at %u, span 3, size %u\n", cursor, record->stream.size);
-#else
-        (void)0;
-#endif
         abort();
     }
     tempo = (high << 16) | (middle << 8) | record->stream.data[cursor + 2];
     if (tempo == 0)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: SEQ tempo division by zero at 80073F9C\n");
-#else
-        (void)0;
-#endif
         abort();
     }
     quotient = 60000000 / tempo;
@@ -10453,11 +10461,6 @@ uint32 spu_sequence_scheduler_initialize_track(SpuSequenceScheduler *scheduler, 
     {
         if (product == 0)
         {
-#ifndef NDEBUG
-            fprintf(stderr, "P2: SEQ tick division by zero at 80074078\n");
-#else
-            (void)0;
-#endif
             abort();
         }
         quotient = (ticks * 600) / product;
@@ -10468,11 +10471,6 @@ uint32 spu_sequence_scheduler_initialize_track(SpuSequenceScheduler *scheduler, 
     {
         if (threshold == 0)
         {
-#ifndef NDEBUG
-            fprintf(stderr, "P2: SEQ tick division by zero at 800740BC\n");
-#else
-            (void)0;
-#endif
             abort();
         }
         numerator = (uint32)(sint32)(sint16)record->ticks_per_quarter * record->initial_tempo * 10;
@@ -10571,6 +10569,31 @@ uint32 spu_sequence_scheduler_open(SpuSequenceScheduler *scheduler, const uint8 
     return result == -1 ? (uint32)-1 : slot;
 }
 
+sint32 spu_sequence_reset_registers(void)
+{
+    for (uint32 voice = 0; voice < 24u; ++voice)
+        for (uint32 field = 0; field < 8u; ++field)
+            if (!w_u16(0x1F801C00u + voice * 16u + field * 2u, spu_sequence_voice_defaults[field]))
+                return 0;
+    for (uint32 field = 0; field < 16u; ++field)
+        if (!w_u16(0x1F801D80u + field * 2u, spu_sequence_common_defaults[field]))
+            return 0;
+    return 1;
+}
+
+sint32 spu_sequence_guest_reset_registers(uint32 voice_preset, uint32 common_preset)
+{
+    uint32 voice, field;
+    for (voice = 0u; voice < 24u; ++voice)
+        for (field = 0u; field < 8u; ++field)
+            if (!w_u16(0x1F801C00u + voice * 16u + field * 2u, r_u16(voice_preset + field * 2u)))
+                return 0;
+    for (field = 0u; field < 16u; ++field)
+        if (!w_u16(0x1F801D80u + field * 2u, r_u16(common_preset + field * 2u)))
+            return 0;
+    return 1;
+}
+
 uint32 spu_sequence_scheduler_initialize(SpuSequenceScheduler *scheduler, SpuSequenceVmInitialize initialize_voices)
 {
     uint32 voice, field;
@@ -10608,11 +10631,6 @@ void spu_sequence_scheduler_irq0(SpuSequenceClock *clock)
     tick = clock->tick;
     if (tick == NULL)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: Unbound sequence tick callback\n");
-#else
-        (void)0;
-#endif
         abort();
     }
     tick();
@@ -10628,11 +10646,6 @@ void spu_sequence_scheduler_half_rate(SpuSequenceClock *clock)
         clock->phase = 0;
         if (tick == NULL)
         {
-#ifndef NDEBUG
-            fprintf(stderr, "P2: Unbound half-rate sequence callback\n");
-#else
-            (void)0;
-#endif
             abort();
         }
         tick();
@@ -10700,11 +10713,6 @@ void spu_sequence_scheduler_start_timer(SpuSequenceClock *clock, uint32 mode, Ps
         tick_mode = clock->mode;
         if (tick_mode == 0)
         {
-#ifndef NDEBUG
-            fprintf(stderr, "P2: Sound timer division by zero at 80074604\n");
-#else
-            (void)0;
-#endif
             abort();
         }
         if (tick_mode < 70)
@@ -10909,9 +10917,6 @@ uint32 spu_sequence_vm_set_volume(SpuSequenceScheduler *scheduler, sint16 sequen
     sint32 voice = 0;
     if ((packed & 255) >= 32 || scheduler->tracks[packed & 255] == NULL || (packed >> 8) >= scheduler->separation_count)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "PsyQ native SEQ: Invalid volume sequence track\n");
-#endif
         abort();
     }
     entry = scheduler->tracks[packed & 255] + (packed >> 8);
@@ -11225,11 +11230,6 @@ uint16 spu_sequence_vm_note_pitch(void)
     index = (uint32)(remainder * 16) + fine;
     if (index >= 192)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: Pitch table index out of range: %u\n", index);
-#else
-        (void)0;
-#endif
         abort();
     }
     pitch = spu_note_pitch_table[index];
@@ -11303,11 +11303,6 @@ uint16 spu_sequence_vm_tone_pitch(uint16 note, uint16 fraction)
     index = (uint32)(remainder * 16 + (sint16)fine);
     if (index >= 192)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "P2: Pitch table index out of range: %u\n", index);
-#else
-        (void)0;
-#endif
         abort();
     }
     pitch = spu_note_pitch_table[index];
@@ -11727,11 +11722,6 @@ uint32 spu_sequence_vm_flush(void)
         {
             if (spu_voice_modulation_callbacks.volume == NULL)
             {
-#ifndef NDEBUG
-                fprintf(stderr, "P2: Unbound SPU volume modulation callback for voice %u\n", voice);
-#else
-                (void)0;
-#endif
                 abort();
             }
             spu_voice_modulation_callbacks.volume(voice);
@@ -11740,11 +11730,6 @@ uint32 spu_sequence_vm_flush(void)
         {
             if (spu_voice_modulation_callbacks.pitch == NULL)
             {
-#ifndef NDEBUG
-                fprintf(stderr, "P2: Unbound SPU pitch modulation callback for voice %u\n", voice);
-#else
-                (void)0;
-#endif
                 abort();
             }
             spu_voice_modulation_callbacks.pitch(voice);
@@ -11797,7 +11782,7 @@ uint32 spu_sequence_vm_flush(void)
     return registers;
 }
 
-#if defined(XPORT_SPU_VM_ACTIVE_MASK_PSYQ43) && XPORT_SPU_VM_ACTIVE_MASK_PSYQ43
+#if defined(XPORT_NATIVE_VM) && XPORT_NATIVE_VM
 uint32 spu_sequence_vm_initialize_phase(uint8 voices)
 {
     uint32 result;
@@ -12095,9 +12080,6 @@ static sint16 spu_sequence_vm_key_on_tone(uint16 voice, sint16 bank, sint16 prog
     tone_index = 16 * spu_vm_state()->note.program_tone_index + spu_vm_state()->note.tone;
     if (tone_index >= view.tone_bytes / 32)
     {
-    #ifndef NDEBUG
-        fprintf(stderr, "PsyQ native VAB: Immediate tone outside bank\n");
-    #endif
         abort();
     }
     data = view.tones + tone_index * 32;
@@ -12148,9 +12130,6 @@ uint32 spu_sequence_vm_noise_on(SpuSequenceScheduler *scheduler, uint8 voice)
     SpuSequenceSchedulerTrack *record;
     if (voice >= SPU_VOICE_COUNT || (packed & 255) >= 32 || scheduler->tracks[packed & 255] == NULL || (packed >> 8) >= scheduler->separation_count)
     {
-#ifndef NDEBUG
-        fprintf(stderr, "PsyQ native SEQ: Invalid noise voice or sequence track\n");
-#endif
         abort();
     }
     record = scheduler->tracks[packed & 255] + (packed >> 8);
@@ -12452,9 +12431,6 @@ sint32 _spu_init(uint32 mode)
     /* TODO: Investigate reset with in-flight transfers or queued PIO data */
     if (!spu.initialized || spu.mmio_fifo_count || transfer_failed || transfer_pending || transfer_operation.active || (transfer.requested_mode && native_transfer_binding != SPU_TRANSFER_NATIVE))
     {
-#ifndef NDEBUG
-        fprintf(stderr, "Native SPU reset rejected: mode=%u initialized=%u fifo=%u failed=%d pending=%d active=%d owner=%d\n", mode, spu.initialized, spu.mmio_fifo_count, transfer_failed, transfer_pending, transfer_operation.active, native_transfer_binding);
-#endif
         xport_audio_unlock();
         abort();
     }

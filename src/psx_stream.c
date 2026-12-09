@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
 extern sint32 cd_stream_pop_sector_native(uint8 output[2352]);
 extern void cd_stream_consumer_native(sint32 enabled);
 #define STREAM_PAYLOAD 2016u
@@ -101,6 +102,23 @@ static void stream_drop_partial(void)
     stream.part = stream.frame = stream.chunks = 0;
 }
 
+uint32 StClearRingRangeNative(uint32 start, uint32 count)
+{
+    uint32 i;
+    if (!count)
+        return 0;
+    if (!stream.ring || start > stream.count || count > stream.count - start)
+    {
+#ifndef NDEBUG
+        fprintf(stderr, "Invalid stream ring clear %u + %u of %u\n", start, count, stream.count);
+#endif
+        abort();
+    }
+    for (i = 0; i < count; ++i)
+        memset(stream_header(start + i), 0, 4);
+    return 0;
+}
+
 void StClearRing(void)
 {
     uint32 i;
@@ -175,12 +193,17 @@ void StUnSetRing(void)
     ++stream.generation;
 }
 
-void StSetMask(uint32 mask, uint32 start, uint32 end)
+void StSetMaskFieldsNative(uint32 mask, uint32 start, uint32 end)
 {
-    stream_drop_partial();
     stream.mask = mask;
     stream.start = start;
     stream.end = end;
+}
+
+void StSetMask(uint32 mask, uint32 start, uint32 end)
+{
+    stream_drop_partial();
+    StSetMaskFieldsNative(mask, start, end);
     stream.ended = 0;
     ++stream.generation;
 }

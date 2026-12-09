@@ -124,7 +124,7 @@ def prepared_videos(project):
     video = config.get('video', {})
     if video.get('web_enabled') is not True:
         return {}, []
-    sector_rate = video.get('sector_rate')
+    default_sector_rate = video.get('sector_rate')
     receipt = project/'bin/VIDEO/manifest.json'
     if not receipt.is_file():
         raise ValueError('video.web_enabled requires a prepared VIDEO manifest')
@@ -140,10 +140,18 @@ def prepared_videos(project):
         clips = [clip for clip in clips if str(clip.get('source', '')).casefold() in keys]
         if set(keys) != {clip.get('source', '').casefold() for clip in clips}:
             raise ValueError('Prepared MP4 missing for a registered video source')
+    sector_rates = video.get('sector_rates', {})
+    registered_sources = {clip.get('source') for clip in clips}
+    if (not isinstance(sector_rates, dict) or
+            any(not isinstance(name, str) or name not in registered_sources or
+                type(rate) is not int or rate not in (75, 150)
+                for name, rate in sector_rates.items())):
+        raise ValueError('video.sector_rates requires registered source paths and integer rates75/150')
     result = {}
     outputs = []
     for clip in clips:
         source = clip.get('source', '')
+        sector_rate = sector_rates.get(source, default_sector_rate)
         output_name = clip.get('output', '')
         for name, prefix in ((source, 'bin/DATA/'), (output_name, 'bin/VIDEO/')):
             if (not isinstance(name, str) or not name.startswith(prefix) or '\\' in name or
@@ -341,7 +349,7 @@ def build_lazy(args, output):
                 startup.append(item)
     remaining = [item for item in sorted(files, key=lambda item: item[1].as_posix()) if item not in startup]
     startup_targets = {target.as_posix() for _, target, _ in startup}
-    manifest = {'name': args.short_name, 'packages': [], 'files': {}, 'music': {},
+    manifest = {'name': args.short_name, 'packages': [], 'files': {}, 'music': {}, 'voice': {},
                 'startupPackages': [0],
                 'startupFiles': [target.as_posix() for _, target, _ in startup]}
     for index, (group, data) in enumerate(compressed_packages(startup, remaining)):
@@ -356,22 +364,30 @@ def build_lazy(args, output):
         name = f'xport-{index:02d}-{digest[:16]}.data'
         (output / name).write_bytes(data)
         manifest['packages'].append({'url': name, 'hash': digest, 'size': len(data)})
-    music_output = output / 'MUSIC'
-    music_output.mkdir(exist_ok=True)
-    for path in sorted((project / 'bin/MUSIC').glob('*')):
-        if path.suffix.upper() not in ('.WAV', '.XA', '.VAG') or not path.is_file():
-            continue
-        if is_excluded(Path('/MUSIC') / path.name, excluded):
-            continue
-        data = path.read_bytes()
-        if len(data) > PACKAGE_LIMIT:
-            raise ValueError(f'Music exceeds hosting limit: {path}')
-        digest = hashlib.sha256(data).hexdigest()
-        name = f'{path.stem}-{digest[:16]}{path.suffix.upper()}'
-        shutil.copyfile(path, music_output / name)
-        if path.stem in manifest['music']:
-            raise ValueError(f'Duplicate music key: {path.stem}')
-        manifest['music'][path.stem] = {'url': 'MUSIC/' + name, 'hash': digest, 'size': len(data)}
+    streamed_outputs = []
+    for namespace in ('MUSIC', 'VOICE'):
+        directory = output / namespace
+        directory.mkdir(exist_ok=True)
+        tracks = manifest['music' if namespace == 'MUSIC' else 'voice']
+        for path in sorted((project / 'bin' / namespace).glob('*')):
+            if path.suffix.upper() not in ('.WAV', '.XA', '.VAG') or not path.is_file():
+                continue
+            if is_excluded(Path('/') / namespace / path.name, excluded):
+                continue
+            data = path.read_bytes()
+            if len(data) > PACKAGE_LIMIT:
+                raise ValueError(f'{namespace} track exceeds hosting limit: {path}')
+            digest = hashlib.sha256(data).hexdigest()
+            name = f'{path.stem}-{digest[:16]}{path.suffix.upper()}'
+            shutil.copyfile(path, directory / name)
+            if path.stem in tracks:
+                raise ValueError(f'Duplicate {namespace} key: {path.stem}')
+            tracks[path.stem] = {'url': namespace + '/' + name, 'hash': digest, 'size': len(data)}
+            streamed_outputs.append(directory / name)
+        keep_tracks = {item['url'].split('/')[1] for item in tracks.values()}
+        for path in directory.iterdir():
+            if path.is_file() and path.suffix.upper() in ('.WAV', '.XA', '.VAG') and path.name not in keep_tracks:
+                path.unlink()
     manifest['video'] = videos
     video_directory = output/'VIDEO'
     if video_outputs:
@@ -414,15 +430,9 @@ def build_lazy(args, output):
     for path in output.glob('xport-icon-*.ico'):
         if path.name != icon_name:
             path.unlink()
-    keep_music = {item['url'].split('/')[1] for item in manifest['music'].values()}
-    for path in music_output.iterdir():
-        if path.suffix.upper() not in ('.WAV', '.XA') or not path.is_file():
-            continue
-        if path.name not in keep_music:
-            path.unlink()
     published = [output / name for name in keep if (output / name).is_file()]
     published += [output / 'index.html']
-    published += [music_output / name for name in keep_music]
+    published += streamed_outputs
     published += [video_directory/name for _, name in video_outputs]
     published += [path for path in (output / 'xport-runtime.wasm', output / 'xport-runtime.js.map',
                                     output / 'xport-runtime.wasm.map') if path.is_file()]

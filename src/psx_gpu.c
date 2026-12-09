@@ -37,44 +37,82 @@ static sint32 native_dma_range_count;
 
 typedef struct
 {
-    uintptr_t begin, end;
+    uintptr begin, end;
     uint32 link;
+    uint32 owned;
 } GpuPacketRange;
 
-static GpuPacketRange packet_ranges[GPU_NATIVE_DMA_RANGE_COUNT];
+static GpuPacketRange *packet_ranges;
 static sint32 packet_range_count;
-static uint32 packet_range_next = 0x00200000u;
+static sint32 packet_range_capacity;
 
 static sint32 gpu_guest_address(const void *pointer, uint32 *address);
 
-// Stable native links occupy the unused gap between RAM and scratchpad tags
-sint32 gpu_register_packet_range(void *begin, uint32 size)
+static sint32 gpu_insert_packet_range(uintptr begin, uintptr end, uint32 link, uint32 owned)
 {
-    uintptr_t first = (uintptr_t)begin, end = first + size;
-    uint32 ignored;
     sint32 index;
-    if (!begin || !size || ((first | size) & 3u) || end < first || gpu_guest_address(begin, &ignored))
-        return 0;
-    for (index = 0; index < packet_range_count; ++index)
+    if (packet_range_count == packet_range_capacity)
     {
-        if (first == packet_ranges[index].begin && end == packet_ranges[index].end)
-            return 1;
-        if (first < packet_ranges[index].end && end > packet_ranges[index].begin)
+        sint32 capacity;
+        GpuPacketRange *ranges;
+        if (packet_range_capacity > 0x3FFFFFFF)
             return 0;
+        capacity = packet_range_capacity ? packet_range_capacity * 2 : GPU_NATIVE_DMA_RANGE_COUNT;
+        if ((size_t)capacity > (size_t)-1 / sizeof(*ranges))
+            return 0;
+        ranges = realloc(packet_ranges, (size_t)capacity * sizeof(*ranges));
+        if (ranges == NULL)
+            return 0;
+        packet_ranges = ranges;
+        packet_range_capacity = capacity;
     }
-    if (packet_range_count >= GPU_NATIVE_DMA_RANGE_COUNT || size > 0x00800000u - packet_range_next)
-        return 0;
-    packet_ranges[packet_range_count].begin = first;
-    packet_ranges[packet_range_count].end = end;
-    packet_ranges[packet_range_count].link = packet_range_next;
-    packet_range_next += size;
+    for (index = packet_range_count; index > 0 && packet_ranges[index - 1].link > link; --index)
+        packet_ranges[index] = packet_ranges[index - 1];
+    packet_ranges[index].begin = begin;
+    packet_ranges[index].end = end;
+    packet_ranges[index].link = link;
+    packet_ranges[index].owned = owned;
     ++packet_range_count;
     return 1;
 }
 
+// stable native links occupy the unused gap between RAM and scratchpad tags
+static sint32 gpu_register_packet_storage(void *begin, uint32 size, uint32 owned)
+{
+    uintptr first = (uintptr)begin, end = first + size;
+    uint32 ignored, link = 0x00200000u;
+    sint32 index;
+    if (!begin || !size || ((first | size) & 3u) || end < first || size > 0x00600000u || gpu_guest_address(begin, &ignored))
+        return 0;
+    for (index = 0; index < packet_range_count; ++index)
+    {
+        if (first == packet_ranges[index].begin && end == packet_ranges[index].end)
+            return !owned;
+        if (first < packet_ranges[index].end && end > packet_ranges[index].begin)
+            return 0;
+    }
+    for (index = 0; index < packet_range_count; ++index)
+    {
+        uint32 range_end = packet_ranges[index].link + (uint32)(packet_ranges[index].end - packet_ranges[index].begin);
+        if (range_end <= link)
+            continue;
+        if (packet_ranges[index].link >= link && size <= packet_ranges[index].link - link)
+            break;
+        link = range_end;
+    }
+    if (link > 0x00800000u - size)
+        return 0;
+    return gpu_insert_packet_range(first, end, link, owned);
+}
+
+sint32 gpu_register_packet_range(void *begin, uint32 size)
+{
+    return gpu_register_packet_storage(begin, size, 0u);
+}
+
 sint32 gpu_register_packet_range_at(void *begin, uint32 size, uint32 link)
 {
-    uintptr_t first = (uintptr_t)begin, end = first + size;
+    uintptr first = (uintptr)begin, end = first + size;
     uint32 ignored;
     sint32 index;
     if (!begin || !size || ((first | size | link) & 3u) || end < first || size > PSX_DRAM_SIZE || link > PSX_DRAM_SIZE - size || gpu_guest_address(begin, &ignored))
@@ -87,13 +125,46 @@ sint32 gpu_register_packet_range_at(void *begin, uint32 size, uint32 link)
         if ((first < packet_ranges[index].end && end > packet_ranges[index].begin) || (link < packet_ranges[index].link + existing_size && link + size > packet_ranges[index].link))
             return 0;
     }
-    if (packet_range_count >= GPU_NATIVE_DMA_RANGE_COUNT)
-        return 0;
-    packet_ranges[packet_range_count].begin = first;
-    packet_ranges[packet_range_count].end = end;
-    packet_ranges[packet_range_count].link = link;
-    ++packet_range_count;
-    return 1;
+    return gpu_insert_packet_range(first, end, link, 0u);
+}
+
+void *gpu_packet_alloc(uint32 bytes)
+{
+    void *allocation;
+    uint32 size;
+    if (bytes == 0u || bytes > 0x00600000u)
+        return NULL;
+    size = (bytes + 3u) & ~3u;
+    allocation = malloc(size);
+    if (allocation == NULL)
+        return NULL;
+    if (!gpu_register_packet_storage(allocation, size, 1u))
+    {
+        free(allocation);
+        return NULL;
+    }
+    return allocation;
+}
+
+void gpu_packet_free(void *allocation)
+{
+    sint32 index;
+    if (allocation == NULL)
+        return;
+    for (index = 0; index < packet_range_count; ++index)
+    {
+        if (packet_ranges[index].begin == (uintptr)allocation)
+        {
+            if (!packet_ranges[index].owned)
+                abort();
+            --packet_range_count;
+            if (index < packet_range_count)
+                memmove(&packet_ranges[index], &packet_ranges[index + 1], (size_t)(packet_range_count - index) * sizeof(*packet_ranges));
+            free(allocation);
+            return;
+        }
+    }
+    abort();
 }
 
 static sint32 gpu_packet_range_address(const void *pointer, uint32 *link)
@@ -766,20 +837,26 @@ unsupported:
     gpu_unobserved_transfer();
 }
 
-static sint32 gpu_decode_tim_header(const uint8 *src, size_t size, PSX_RECT *rect, size_t *block_size)
+sint32 gpu_read_tim_block_header(const uint8 *src, size_t size, PSX_RECT *rect, size_t *block_size)
 {
-    uint32 wire_word_1;
-    if (size < 12u)
+    uint32 length;
+    PSX_RECT decoded;
+    if (!src || !rect || !block_size || size < 12u)
         return 0;
-    *block_size = (memcpy(&wire_word_1, src, sizeof(wire_word_1)), wire_word_1);
-    setRECT(rect, (sint16)(*(const uint16 *)(src + 4u)), (sint16)(*(const uint16 *)(src + 6u)), (sint16)(*(const uint16 *)(src + 8u)), (sint16)(*(const uint16 *)(src + 10u)));
+    memcpy(&length, src, sizeof(length));
+    memcpy(&decoded.x, src + 4u, sizeof(decoded.x));
+    memcpy(&decoded.y, src + 6u, sizeof(decoded.y));
+    memcpy(&decoded.w, src + 8u, sizeof(decoded.w));
+    memcpy(&decoded.h, src + 10u, sizeof(decoded.h));
+    *rect = decoded;
+    *block_size = length;
     return 1;
 }
 
 static sint32 gpu_decode_tim_block(const uint8 *src, size_t size, PSX_RECT *rect, const uint8 **pixels, size_t *block_size)
 {
     size_t payload_size;
-    if (!gpu_decode_tim_header(src, size, rect, block_size))
+    if (!gpu_read_tim_block_header(src, size, rect, block_size))
         return 0;
     if (rect->w < 0 || rect->h < 0)
         return 0;
@@ -833,7 +910,7 @@ sint32 gpu_read_tim_body(const void *src, size_t size, GpuTimImage *image)
     decoded.mode = mode;
     if (mode & 8u)
     {
-        if (!gpu_decode_tim_header(bytes + off, size - off, &decoded.clut, &block_size))
+        if (!gpu_read_tim_block_header(bytes + off, size - off, &decoded.clut, &block_size))
             return 0;
         decoded.clut_data = bytes + off + 12u;
         block_size &= ~(size_t)3u;
@@ -841,14 +918,14 @@ sint32 gpu_read_tim_body(const void *src, size_t size, GpuTimImage *image)
             return 0;
         off += block_size;
     }
-    if (!gpu_decode_tim_header(bytes + off, size - off, &decoded.pixels, &block_size))
+    if (!gpu_read_tim_block_header(bytes + off, size - off, &decoded.pixels, &block_size))
         return 0;
     decoded.pixel_data = bytes + off + 12u;
     *image = decoded;
     return 1;
 }
 
-sint32 LoadImagePSX(PSX_RECT *rectangle, uint32 *pixels)
+static sint32 gpu_load_image_data(const PSX_RECT *rectangle, const uint32 *pixels)
 {
     gpu_render_list_invalidate();
     XportDeviceOperation operation = {0};
@@ -888,6 +965,33 @@ sint32 LoadImagePSX(PSX_RECT *rectangle, uint32 *pixels)
         xport_device_trace_complete(&operation, 1);
     }
     return 0;
+}
+
+sint32 LoadImagePSX(PSX_RECT *rectangle, uint32 *pixels)
+{
+    return gpu_load_image_data(rectangle, pixels);
+}
+
+sint32 gpu_load_image_span(const PSX_RECT *rectangle, const void *pixels, size_t bytes)
+{
+    size_t required, aligned_bytes;
+    uint32 *aligned;
+    sint32 result;
+    if (!rectangle || !pixels || rectangle->w < 0 || rectangle->h < 0)
+        return -1;
+    required = (size_t)rectangle->w * (size_t)rectangle->h * 2u;
+    if (required > bytes)
+        return -1;
+    aligned_bytes = (required + 3u) & ~(size_t)3u;
+    if (((uintptr)pixels & 3u) == 0u && aligned_bytes <= bytes)
+        return gpu_load_image_data(rectangle, (const uint32 *)pixels);
+    aligned = (uint32 *)calloc(1u, aligned_bytes != 0u ? aligned_bytes : 4u);
+    if (!aligned)
+        return -1;
+    memcpy(aligned, pixels, required);
+    result = gpu_load_image_data(rectangle, aligned);
+    free(aligned);
+    return result;
 }
 
 sint32 StoreImage(PSX_RECT *rectangle, uint32 *pixels)
@@ -1119,6 +1223,69 @@ void GsClearOt(uint32 offset, uint32 point, void *ordering_table)
     if (count > PSX_DRAM_SIZE / 4)
         abort();
     ClearOTagR((uint32 *)psx_addr(address, count * 4), (sint32)count);
+}
+
+static void gs_native_ot_require_span(const GsNativeOT *ot)
+{
+    uint32 link, *resolved;
+    if (!ot || !ot->org || !ot->count || ot->count > PSX_DRAM_SIZE / 4u || ((uintptr)ot->org & 3u) || !gpu_packet_range_address(ot->org, &link) || gpu_packet_range_pointer(link, &resolved) < ot->count * 4u || resolved != ot->org)
+        abort();
+}
+
+void GsClearOtNative(uint32 offset, uint32 point, GsNativeOT *ot)
+{
+    gs_native_ot_require_span(ot);
+    if (!gpu_register_packet_range((void *)gpu_dma_nop_terminator, sizeof(gpu_dma_nop_terminator)))
+        abort();
+    ot->offset = offset & 0xFFFFu;
+    ot->point = point & 0xFFFFu;
+    ot->tag = ot->org + ot->count - 1u;
+    ClearOTagR(ot->org, (sint32)ot->count);
+    ot->org[0] = gpu_packet_link((uintptr)gpu_dma_nop_terminator);
+}
+
+GsNativeOT *GsSortOtNative(const GsNativeOT *source, GsNativeOT *destination)
+{
+    uint32 depth, terminal, visited = 0u;
+    uint32 *last, *slot;
+    gs_native_ot_require_span(source);
+    gs_native_ot_require_span(destination);
+    if (source->tag != source->org + source->count - 1u || !gpu_register_packet_range((void *)gpu_dma_nop_terminator, sizeof(gpu_dma_nop_terminator)))
+        abort();
+    depth = source->point - destination->offset;
+    if (depth >= destination->count)
+        abort();
+    slot = destination->org + depth;
+    terminal = gpu_packet_link((uintptr)gpu_dma_nop_terminator);
+    last = source->org;
+    for (;;)
+    {
+        uint32 link = *last & 0xFFFFFFu;
+        uint32 available;
+        if (link == terminal || link == 0xFFFFFFu)
+            break;
+        if ((link & 3u) || visited++ >= 65536u)
+            abort();
+        available = gpu_packet_range_pointer(link, &last);
+        if (available)
+        {
+            if (available < sizeof(*last))
+                abort();
+        }
+        else
+        {
+            if (link > PSX_DRAM_SIZE - sizeof(*last))
+                abort();
+            last = (uint32 *)psx_addr(link, sizeof(*last));
+        }
+    }
+    // use the existing splice primitive and retain the destination length byte
+    {
+        uint32 length = *slot & 0xFF000000u;
+        AddPrims(slot, source->tag, last);
+        *slot = (*slot & 0xFFFFFFu) | length;
+    }
+    return destination;
 }
 
 uint32 *ClearOTagR(uint32 *ot, sint32 count)
@@ -2010,7 +2177,12 @@ static void gpu_observe_rectangle(sint32 x, sint32 y, sint32 width, sint32 heigh
 {
     if (!width || !height)
         return;
-    const RV vertices[4] = {{x, y, u, v}, {x + width, y, u + width, v}, {x, y + height, u, v + height}, {x + width, y + height, u + width, v + height}};
+    const RV vertices[4] = {
+        {x,         y,          u,         v         },
+        {x + width, y,          u + width, v         },
+        {x,         y + height, u,         v + height},
+        {x + width, y + height, u + width, v + height},
+    };
     const uint32 colors[4] = {color, color, color, color};
     gpu_observe_draw(vertices, colors, 4, active_tpage, clut, flags);
 }
@@ -2019,7 +2191,7 @@ static void gpu_observe_fill_rectangle(sint32 x, sint32 y, sint32 width, sint32 
 {
     GpuDrawPrimitive draw = {
         .vertex = {{x, y, 0, 0, rgb}, {x + width, y, 0, 0, rgb}, {x, y + height, 0, 0, rgb}, {x + width, y + height, 0, 0, rgb}},
-        .clip = {x, y, x + width, y + height},
+        .clip = {x,                 y,                         x + width,                  y + height                        },
         .count = 4,
     };
 
@@ -2087,7 +2259,12 @@ static sint32 scan_clamp_channel(sint32 value)
 
 static void scan_triangle(RV va, RV vb, RV vc, uint16 tp, uint16 cl, uint32 ca, uint32 cb, uint32 cc, sint32 textured, sint32 raw, sint32 semi, sint32 shaded)
 {
-    static const sint32 dither[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
+    static const sint32 dither[4][4] = {
+        {-4, 0,  -3, 1 },
+        {2,  -2, 3,  -1},
+        {-3, 1,  -4, 0 },
+        {3,  -1, 2,  -2},
+    };
     RV vertex[3] = {va, vb, vc}, sorted[3] = {va, vb, vc};
     uint32 colors[3] = {ca, cb, cc};
     uint32 start[5], step_x[5], step_y[5];
@@ -4418,6 +4595,18 @@ void gpu_frame_end(void)
         --frame_present_depth;
 }
 
+sint32 gpu_get_display_timing(GpuDisplayTiming *timing)
+{
+    if (!timing)
+        return 0;
+    timing->mode = native_scanout.mode;
+    timing->horizontal_start = gpu_port.horizontal_range & 0xFFFu;
+    timing->horizontal_end = (gpu_port.horizontal_range >> 12) & 0xFFFu;
+    timing->vertical_start = native_scanout.start_y;
+    timing->vertical_end = native_scanout.end_y;
+    return 1;
+}
+
 sint32 gpu_get_scanout_rect(PSX_RECT *visible)
 {
     if (!visible || (display_state & 6u))
@@ -4779,7 +4968,12 @@ static void gpu_psyq_gp1(uint32 command)
     gpu_scanout_poll();
     gpu_scanout_command(&native_scanout, command);
     if (!(command >> 24))
+    {
         scanout_fraction = 0u;
+        gpu_port.horizontal_range = 0xC60260u;
+    }
+    else if ((command >> 24) == 6u)
+        gpu_port.horizontal_range = command & 0xFFFFFFu;
     if (transfer_observer)
         transfer_observer(transfer_observer_context, 1u, 4u, &command, 1u);
     if (psyq_binding.gp1_shadow)
@@ -4831,7 +5025,10 @@ static void gpu_psyq_disp_env(DISPENV *environment)
     gpu_psyq_gp1(0x05000000u | ((uint32)environment->disp.x & 0x3ffu) | (((uint32)environment->disp.y & 0x3ffu) << 10));
 #endif
 #if defined(XPORT_GPU_DISP_ENV_PSYQ43) && XPORT_GPU_DISP_ENV_PSYQ43
-    static const uint16 ranges[2][5][2] = {{{590, 3150}, {600, 3160}, {539, 3227}, {615, 3175}, {620, 3180}}, {{610, 3170}, {624, 3184}, {560, 3248}, {635, 3195}, {640, 3200}}};
+    static const uint16 ranges[2][5][2] = {
+        {{590, 3150}, {600, 3160}, {539, 3227}, {615, 3175}, {620, 3180}},
+        {{610, 3170}, {624, 3184}, {560, 3248}, {635, 3195}, {640, 3200}},
+    };
     static const uint8 scale[5] = {10, 8, 7, 5, 4};
     uint32 index;
     if ((!psyq_bound && !native_disp_cached) || memcmp(&cache->disp, &environment->disp, 8) || memcmp(&cache->isinter, &environment->isinter, 4))
@@ -4909,6 +5106,11 @@ DISPENV *PutDispEnv(DISPENV *environment)
     gpu_set_display(environment->disp.x, environment->disp.y, native_scanout.mode & 64u ? 368 : widths[native_scanout.mode & 3u], environment->disp.h);
     display_state = (display_state & ~4u) | (environment->isrgb24 ? 4u : 0u);
     return environment;
+}
+
+sint32 gpu_get_display_enabled(void)
+{
+    return (display_state & 2u) == 0u;
 }
 
 sint32 gpu_get_display_env(DISPENV *environment)

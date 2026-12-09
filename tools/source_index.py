@@ -544,6 +544,78 @@ def find_formatter():
     return match
 
 
+def record_array_layout(text, *, regions=None):
+    """Keep explicitly braced array elements on separate formatter-stable rows"""
+    masked = mask_c(text)
+    if re.search(r'\b(?:__LINE__|__COUNTER__)\b', text):
+        return text, 0
+    newline = '\r\n' if '\r\n' in text else '\n'
+    insertions = {}
+    tables = 0
+    parentheses = 0
+    scanned = 0
+    for match in re.finditer(r'\b[A-Za-z_]\w*\s*(?:\[[^\]\n]*\]\s*)+\s*=\s*(\{)', masked):
+        opening = match.start(1)
+        for token in masked[scanned:opening]:
+            parentheses += (token == '(') - (token == ')')
+        scanned = opening
+        if parentheses:
+            continue
+        try:
+            closing = matching(masked, opening)
+        except ValueError:
+            continue
+        if re.search(r'(?m)^\s*#|\\\r?\n', text[opening:closing]):
+            continue
+        rows, cursor, comma = [], opening + 1, False
+        while True:
+            while cursor < closing and masked[cursor].isspace():
+                cursor += 1
+            if cursor == closing:
+                break
+            if masked[cursor] != '{':
+                rows = []
+                break
+            end = matching(masked, cursor)
+            rows.append((cursor, end))
+            cursor = end + 1
+            while cursor < closing and masked[cursor].isspace():
+                cursor += 1
+            comma = cursor < closing and masked[cursor] == ','
+            if cursor < closing and not comma:
+                rows = []
+                break
+            cursor += comma
+        if not rows:
+            continue
+        if regions is not None:
+            regions.append({'start': opening, 'end': closing + 1,
+                            'name': re.match(r'\w+', match.group())[0], 'elements': len(rows)})
+        changes = {}
+        if not comma:
+            changes[rows[-1][1] + 1] = ','
+        # Older formatters pack long arrays of single nested records
+        if len(rows) >= 20:
+            for start, end in rows:
+                inner = start + 1
+                while inner < end and masked[inner].isspace():
+                    inner += 1
+                if masked[inner:inner + 1] == '{':
+                    inner_end = matching(masked, inner)
+                    if not masked[inner_end + 1:end].strip():
+                        changes[inner_end + 1] = ','
+        for offset in [row[0] for row in rows] + [closing]:
+            if text[text.rfind('\n', 0, offset) + 1:offset].strip():
+                changes[offset] = changes.get(offset, '') + newline
+        if changes:
+            tables += 1
+            for offset, value in changes.items():
+                insertions[offset] = insertions.get(offset, '') + value
+    for offset, value in sorted(insertions.items(), reverse=True):
+        text = text[:offset] + value + text[offset:]
+    return text, tables
+
+
 def format_sources(root,relative_paths):
     paths=sorted(set(path for path in relative_paths if path.lower().endswith(SOURCE_EXTENSIONS) and (root/path).is_file()))
     style=Path(__file__).resolve().parents[1]/'src/.clang-format'
@@ -551,14 +623,18 @@ def format_sources(root,relative_paths):
     if not paths:return dict(files=[],trimmed_files=[],formatter=None,style_sha256=sha(style.read_bytes()))
     from project_context import formatting_snapshot, rebind_formatted
     bindings = formatting_snapshot(root, paths)
-    trimmed=[]
+    trimmed=[];table_files=[];table_count=0
     for relative in paths:
         path=root/relative;raw=path.read_bytes();clean=re.sub(rb'[ \t]+(?=\r?$)',b'',raw,flags=re.M)
-        if clean!=raw:path.write_bytes(clean);trimmed.append(relative)
+        if clean!=raw:trimmed.append(relative)
+        laid_out,count=record_array_layout(clean.decode('utf-8'))
+        clean=laid_out.encode('utf-8')
+        if count:table_files.append(relative);table_count+=count
+        if clean!=raw:path.write_bytes(clean)
     formatter=find_formatter();version=subprocess.check_output([str(formatter),'--version'],text=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).strip()
     subprocess.run([str(formatter),'-i','--style=file:'+str(style),'--',*[str((root/path).resolve()) for path in paths]],check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     rebound = rebind_formatted(root, bindings)
-    return dict(files=paths,trimmed_files=trimmed,formatter=version,style_sha256=sha(style.read_bytes()),bindings=rebound)
+    return dict(files=paths,trimmed_files=trimmed,record_table_files=table_files,record_table_count=table_count,formatter=version,style_sha256=sha(style.read_bytes()),bindings=rebound)
 
 
 def rebuild(format_changed=True):

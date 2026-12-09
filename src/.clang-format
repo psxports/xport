@@ -31,6 +31,7 @@ SpacesInParentheses: false
 SpacesInSquareBrackets: false
 
 AlignAfterOpenBracket: Align
+AlignArrayOfStructures: Left
 AlignConsecutiveAssignments: None
 AlignConsecutiveBitFields: None
 AlignConsecutiveDeclarations: None
@@ -38,7 +39,7 @@ AlignConsecutiveMacros: None
 AlignOperands: Align
 AlignEscapedNewlines: DontAlign
 
-BinPackArguments: true
+BinPackArguments: false
 BinPackParameters: true
 AllowAllParametersOfDeclarationOnNextLine: false
 BreakFunctionDefinitionParameters: false

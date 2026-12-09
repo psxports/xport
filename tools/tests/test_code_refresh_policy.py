@@ -11,7 +11,7 @@ import code_refresh
 
 
 class IntegrationPolicyTests(unittest.TestCase):
-    def exercise(self, configuration, arguments=()):
+    def exercise(self, configuration, arguments=(), tests=(), command_effect=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -20,7 +20,7 @@ class IntegrationPolicyTests(unittest.TestCase):
         executable.write_bytes(b'fixture')
         project = {'name': 'Fixture', 'paths': {'analysis_database': 'status/analysis.sqlite',
                     'native_solution': 'src/platform/win/game.sln'},
-                   'code_refresh': {'build': {'configuration': configuration}}}
+                   'code_refresh': {'build': {'configuration': configuration}, 'tests': list(tests)}}
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch('sys.argv', ['code_refresh', *arguments]))
             stack.enter_context(patch.object(code_refresh, 'load_project', return_value=(root, project)))
@@ -30,7 +30,7 @@ class IntegrationPolicyTests(unittest.TestCase):
             stack.enter_context(patch.object(code_refresh, 'process_running', return_value=False))
             stack.enter_context(patch.object(code_refresh, 'native_executable_path', return_value=executable))
             stack.enter_context(patch.object(code_refresh, 'msbuild_path', return_value=Path('msbuild')))
-            command = stack.enter_context(patch.object(code_refresh, 'run_command', return_value={'exit_code': 0}))
+            command = stack.enter_context(patch.object(code_refresh, 'run_command', return_value={'exit_code': 0},side_effect=command_effect))
             stack.enter_context(patch.object(code_refresh, 'refresh_artifacts', return_value=[]))
             stack.enter_context(patch.object(code_refresh, 'database_check', return_value={'integrity': 'ok', 'foreign_key_errors': 0}))
             stack.enter_context(patch('project_context.queue', return_value={'counts': {}}))
@@ -62,6 +62,59 @@ class IntegrationPolicyTests(unittest.TestCase):
         report, index, command, stage = self.exercise('Release', ['--no-build'])
         self.assertEqual(report['result'], 'PASS')
         command.assert_not_called()
+
+    def test_keep_going_collects_all_failures_without_staging(self):
+        tests=[{'name':name,'argv':[name]} for name in ('first','broken','last')]
+        effect=[{'exit_code':0},code_refresh.CommandFailure(['broken'],7,1.25),{'exit_code':0}]
+        report,index,command,stage=self.exercise('Debug',['--no-build','--keep-going'],tests,effect)
+        self.assertEqual(report['result'],'FAIL')
+        self.assertEqual([x['result'] for x in report['steps']['tests']],['PASS','FAIL','PASS'])
+        self.assertEqual(report['steps']['tests'][1]['exit_code'],7)
+        self.assertEqual(report['steps']['test_summary'],dict(configured=3,executed=3,failed=1,skipped=0,keep_going=True))
+        self.assertNotIn('artifacts',report['steps'])
+        self.assertNotIn('database',report['steps'])
+        self.assertEqual(command.call_count,3)
+        stage.assert_not_called()
+
+    def test_default_failure_retains_prefix_and_stops(self):
+        tests=[{'name':name,'argv':[name]} for name in ('first','broken','last')]
+        effect=[{'exit_code':0},RuntimeError('unexpected fixture failure'),{'exit_code':0}]
+        report,index,command,stage=self.exercise('Debug',['--no-build'],tests,effect)
+        self.assertEqual(report['result'],'FAIL')
+        self.assertEqual([x['name'] for x in report['steps']['tests']],['first','broken'])
+        self.assertEqual(report['steps']['test_summary'],dict(configured=3,executed=2,failed=1,skipped=1,keep_going=False))
+        self.assertEqual(command.call_count,2)
+        stage.assert_not_called()
+
+    def test_keep_going_success_still_stages_after_all_checks(self):
+        tests=[{'name':'one','argv':['one']}]
+        report,index,command,stage=self.exercise('Debug',['--no-build','--keep-going'],tests)
+        self.assertEqual(report['result'],'PASS')
+        self.assertEqual(report['steps']['test_summary']['failed'],0)
+        stage.assert_called_once()
+
+    def test_failed_command_preserves_status_and_full_log(self):
+        from types import SimpleNamespace
+        with patch.object(code_refresh.subprocess,'run',return_value=SimpleNamespace(returncode=5,stdout='output',stderr='error')):
+            log=[]
+            with self.assertRaises(code_refresh.CommandFailure) as caught:code_refresh.run_command(['fixture'],Path('.'),log)
+        self.assertEqual(caught.exception.exit_code,5)
+        self.assertIn('outputerror',log[0])
+
+    def test_running_report_exposes_completed_tests_before_next_command(self):
+        tests=[{'name':name,'argv':[name]} for name in ('first','broken','last')]
+        def execute(argv,root,log):
+            if argv[0]!='first':
+                partial=json.loads((root/'status/code-refresh-latest.json').read_text())
+                self.assertEqual(partial['result'],'RUNNING')
+                self.assertEqual(partial['steps']['test_summary']['executed'],1 if argv[0]=='broken' else 2)
+                self.assertEqual(partial['steps']['test_summary']['failed'],0 if argv[0]=='broken' else 1)
+            if argv[0]=='broken':raise code_refresh.CommandFailure(argv,3,0.5)
+            return {'exit_code':0}
+        report,index,command,stage=self.exercise('Debug',['--no-build','--keep-going'],tests,execute)
+        self.assertEqual(report['result'],'FAIL')
+        self.assertEqual(len(report['steps']['tests']),3)
+        stage.assert_not_called()
 
 
 @unittest.skipUnless(code_refresh.os.name == 'nt', 'Requires Windows OEM codec')

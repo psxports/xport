@@ -23,6 +23,8 @@ extern "C"
     extern sint32 StCdIntrFlag;
     void StSetRing(uint32 *ring_addr, uint32 ring_size);
     void StClearRing(void);
+    /* clear header words without resetting stream cursors */
+    uint32 StClearRingRangeNative(uint32 start, uint32 count);
     void StUnSetRing(void);
     void StSetStream(uint32 mode, uint32 start_frame, uint32 end_frame, void (*func1)(void), void (*func2)(void));
     void StSetEmulate(uint32 *addr, uint32 mode, uint32 start_frame, uint32 end_frame, void (*func1)(void), void (*func2)(void));
@@ -32,6 +34,8 @@ extern "C"
     uint16 StNextStatus(uint32 **addr, uint32 **header);
     void StRingStatus(sint16 *free_sectors, sint16 *over_sectors);
     void StSetMask(uint32 mask, uint32 start, uint32 end);
+    /* update only the original mask fields without resetting partial frames */
+    void StSetMaskFieldsNative(uint32 mask, uint32 start, uint32 end);
     void StCdInterrupt(void);
     sint32 StGetBackloc(CdlLOC *loc);
     sint32 StSetChannel(uint32 channel);

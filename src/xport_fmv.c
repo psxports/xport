@@ -563,7 +563,7 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
     fmv.buffers = buffers;
     DrawSync(0);
     fmv.display_valid = gpu_get_display_env(&fmv.display);
-    fmv.displayed = (_status() & 0x800000) == 0;
+    fmv.displayed = gpu_get_display_enabled();
     fmv.raster = gpu_get_raster();
     {
         PsxVsyncCallbacks disabled = {NULL, 0};
@@ -666,10 +666,9 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
 #if !defined(AP_WEB)
                 else
                 {
-                    do
-                    {
+                    progress = 1;
+                    while (progress > 0 && StNextStatus(NULL, NULL) != StCOMPLETE)
                         progress = stream_pump();
-                    } while (progress > 0);
                     if (StGetNext(&src, &record) == 0)
                     {
                         header = (const StHEADER *)record;

@@ -42,6 +42,8 @@ extern "C"
     // Decode the TIM body starting at its mode word
     sint32 gpu_decode_tim_body(const void *src, size_t size, GpuTimImage *image);
     sint32 gpu_read_tim_body(const void *src, size_t size, GpuTimImage *image);
+    sint32 gpu_read_tim_block_header(const uint8 *src, size_t size, PSX_RECT *rect, size_t *block_size);
+    sint32 gpu_load_image_span(const PSX_RECT *rectangle, const void *pixels, size_t bytes);
 
     typedef void (*GpuTransferObserver)(void *context, uint32 operation, uint32 guest_address, const uint32 *words, uint32 count);
     void gpu_set_transfer_observer(GpuTransferObserver observer, void *context);
@@ -88,6 +90,16 @@ extern "C"
     sint32 gpu_render_list_resolve_draw(GpuRenderList *list, uint32 slot, const void *packet, size_t bytes);
     sint32 gpu_render_list_replay(const GpuRenderList *list);
     sint32 gpu_get_display_env(DISPENV *environment);
+    sint32 gpu_get_display_enabled(void);
+
+    typedef struct GpuDisplayTiming
+    {
+        uint32 mode;
+        uint32 horizontal_start, horizontal_end;
+        uint32 vertical_start, vertical_end;
+    } GpuDisplayTiming;
+
+    sint32 gpu_get_display_timing(GpuDisplayTiming *timing);
     // Preserve an embedded polygon texture page without emitting geometry
     void gpu_set_polygon_tpage(uint16 page);
 
@@ -292,6 +304,8 @@ extern "C"
     void gpu_register_dma_range(void *begin, uint32 size);
     sint32 gpu_register_packet_range(void *begin, uint32 size);
     sint32 gpu_register_packet_range_at(void *begin, uint32 size, uint32 link);
+    void *gpu_packet_alloc(uint32 bytes);
+    void gpu_packet_free(void *allocation);
     sint32 gpu_present(void);
     // visible rgb15 display in vram coordinates, including the display offset
     sint32 gpu_get_scanout_rect(PSX_RECT *visible);

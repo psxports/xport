@@ -84,8 +84,8 @@ def _accepted(root, evidence, prefix):
                 actual[site+index] = int.from_bytes(data[index:index+4], 'little')
         if actual != expected:
             raise ValueError('Accepted loader words differ from full original chunks')
-        if set(words).intersection(expected):
-            raise ValueError('Accepted original chunks overlap across functions')
+        if any(words[site] != value for site, value in expected.items() if site in words):
+            raise ValueError('Accepted original chunks disagree across functions')
         entries[address] = function
         words.update(expected)
     return {'config': config, 'config_path': config_path, 'raw_path': raw_path, 'raw': raw, 'base': base, 'offset': offset, 'receipt': receipt_path, 'root': image_root, 'files': names, 'entries': entries, 'words': words, 'writers': writers, 'original': original}
