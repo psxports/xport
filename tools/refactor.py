@@ -1,5 +1,6 @@
 """Reviewed mechanical edits, bounded refactor checks and batch closure; no semantic acceptance"""
 
+from collections import Counter
 import hashlib
 import os
 from pathlib import Path
@@ -189,14 +190,28 @@ def apply_edits(root, requests, *, apply=False):
             text = text[:start] + fragment + text[end:]
         newline = ('\r\n' if normalization == 'crlf' else '\n') if normalization else ('\r\n' if b'\r\n' in raw else '\n')
         output = text.replace('\n', newline).encode('utf-8')
-        prior = {f['name']: f for f in functions(before, request['source'])}
-        bindings = []
+        prior = {}
+        for f in functions(before, request['source']):
+            prior.setdefault(f['name'], []).append(f)
+        changed = []
         for f in functions(text, request['source']):
-            previous = prior.get(f['name'])
-            if previous is None or previous['sha256'] != f['sha256']:
-                bindings.append({'source': request['source'], 'symbol': f['name'],
-                                 'body_sha256': f['sha256'], 'markers': f['markers'],
-                                 'before_body_sha256': previous['sha256'] if previous else None})
+            candidates = prior.get(f['name'], [])
+            unchanged = next((i for i, old in enumerate(candidates) if old['sha256'] == f['sha256']), None)
+            if unchanged is not None:
+                candidates.pop(unchanged)
+            else:
+                changed.append(f)
+        remaining = Counter(f['name'] for f in changed)
+        bindings = []
+        for f in changed:
+            candidates = prior.get(f['name'], [])
+            previous = candidates[0] if len(candidates) == 1 and remaining[f['name']] == 1 else None
+            binding = {'source': request['source'], 'symbol': f['name'],
+                       'body_sha256': f['sha256'], 'markers': f['markers'],
+                       'before_body_sha256': previous['sha256'] if previous else None}
+            if candidates and previous is None:
+                binding['ambiguous_predecessor'] = True
+            bindings.append(binding)
         prepared[path] = (raw, output, {'source': request['source'],
                                       'before_source_sha256': request['sha256'],
                                       'source_sha256': hashlib.sha256(output).hexdigest(),
@@ -302,7 +317,8 @@ def finish_batch(root, plan, contract, args, bindings, refresh):
         scope=f"Current family={plan['current_family']}; contract={args.contract}. "
               f"Verified {bindings['checked_functions']} body identities; refreshed access index and fixed-baseline counts. "
               'No semantic/runtime acceptance inferred. Manual scope/checks/limitations remain in selected plan contract. '
-              'Static-only; no compiler/build/tests/runtime/fixtures/staging retry.',
+              f"Compile policy={plan.get('compile_policy', 'static-only')}; "
+              'This command runs no compiler/build/tests/runtime/fixtures/staging.',
         next_step=args.next_step, evidence=evidence)
     return compact
 

@@ -11,6 +11,7 @@ import re
 import subprocess
 import time
 import zlib
+from threading import RLock
 
 from refactor_c_integer import physical_span, walk, unwrap, integer, parse_source, Value, convert, bit_normal, load_ast
 from refactor_c_integer import apply_edits as render_edits
@@ -24,8 +25,10 @@ RULES = {
     'pointer_identities': 'pointer_identities',
     'discarded_comma_constant': 'discard_comma_constants',
     'bounded_magnitude': 'bounded_magnitudes',
+    'word_magnitude': 'word_magnitudes',
     'discard_void_call': 'discard_calls',
     'discard_void_assignment': 'discard_assignments',
+    'discarded_assignment_parentheses': 'discard_assignment_parentheses',
     'dead_local_values': 'dead_local_values',
     'typed_allocation_alias': 'typed_allocation',
     'adjacent_relay': 'relays',
@@ -34,7 +37,9 @@ RULES = {
     'unsigned_counter_mask': 'masked_counter',
     'equal_return_guards': 'guards',
     'repeated_terminal_guard': 'repeated_terminal_guards',
+    'abort_to_xassert': 'abort_assertions',
     'identity_dispatch': 'identity_dispatch',
+    'identical_assignment_arms': 'identical_assignment_arms',
     'local_value_forwarding': 'forward_values',
     'local_array_forwarding': 'forward_array_values',
     'local_signedness': 'local_signedness',
@@ -45,6 +50,11 @@ RULES = {
     'vector_components': 'vector_components',
     'guarded_result_fold': 'guard_results',
     'numeric_casts': 'numeric_casts',
+    'contextual_integer_casts': 'contextual_integer_casts',
+    'signed_half': 'signed_halves',
+    'narrow_sign_extension': 'narrow_sign_extensions',
+    'isolated_word_capture': 'isolated_word_captures',
+    'word_arithmetic_shift': 'word_arithmetic_shifts',
     'unary_negation': 'unary_negations',
     'integer_identities': 'integer_identities',
     'unsigned_promotion_cast': 'unsigned_promotion_casts',
@@ -61,11 +71,46 @@ RULES = {
     'loop_braces': 'loop_braces',
 }
 
+FILE_RULES = {'duplicate_includes': 'Configured preprocessor agreement; separate file/header pass without AST',
+              'include_block_spacing': 'Compact literal include blocks, preserving order and token/directive identity'}
+
 FRONTEND_SCHEMA = 'c-cleanup-compact-ast-v1'
 
 
 class HeaderDrift(RuntimeError):
     pass
+
+
+class HeaderObserver:
+    """Reuse unchanged in-pass hashes; force complete bytes at edit boundaries"""
+
+    def __init__(self, config):
+        self.config, self.cache, self.lock = config, {}, RLock()
+        self.stats = dict(reads=0, stat_hits=0, snapshots=0, full_snapshots=0)
+
+    def __call__(self, force=False):
+        with self.lock:
+            paths = {Path(p).resolve() for p in self.config.get('header_paths', [])}
+            paths.update(Path(p).resolve() for p in self.config.get('header_inputs', {}))
+            for directory in self.config.get('header_roots', []):
+                paths.update(p.resolve() for p in Path(directory).rglob('*')
+                             if p.suffix.lower() in ('.h', '.hpp', '.inc') and p.is_file())
+            self.stats['snapshots'] += 1
+            self.stats['full_snapshots'] += bool(force)
+            result = {}
+            for path in sorted(paths):
+                st = path.stat()
+                identity = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+                cached = self.cache.get(path)
+                if not force and cached and cached[0] == identity:
+                    value = cached[1]
+                    self.stats['stat_hits'] += 1
+                else:
+                    value = digest(path.read_bytes())
+                    self.stats['reads'] += 1
+                    self.cache[path] = identity, value
+                result[str(path)] = value
+            return result
 
 
 def compact_tree(tree, source):
@@ -85,8 +130,10 @@ def compact_tree(tree, source):
                 functions.append(node)
             elif kind in ('CXXMethodDecl', 'CXXConstructorDecl', 'CXXDestructorDecl', 'CXXConversionDecl'):
                 unsupported.append({k: v for k, v in node.items() if k != 'inner'} | {'inner': [{'kind': 'CompoundStmt'}]})
-    items = list(functions) + initializers + unsupported
-    seen = {n['id'] for fn in functions + initializers for n, _ in walk(fn) if 'id' in n}
+    scalar_typedefs = [{k: v for k, v in n.items() if k != 'inner'} for n in tree.get('inner', [])
+                       if n.get('kind') == 'TypedefDecl' and integer(n.get('type'))]
+    items = list(functions) + initializers + unsupported + scalar_typedefs
+    seen = {n['id'] for fn in functions + initializers + scalar_typedefs for n, _ in walk(fn) if 'id' in n}
     identifiers, types = [], []
     def dependencies(node):
         for n, _ in walk(node):
@@ -135,10 +182,13 @@ def cached_frontend(project, source, name, command, config, headers, observe_hea
             raise HeaderDrift('Headers changed during frontend parsing')
         raw = json.dumps(tree, separators=(',', ':')).encode()
         return {'schema': FRONTEND_SCHEMA, 'zlib_json': base64.b64encode(zlib.compress(raw)).decode()}
+    decoded = None
     def validate(output):
+        nonlocal decoded
         if output.get('schema') != FRONTEND_SCHEMA:
             raise ValueError('Unsupported cached frontend schema')
-        if json.loads(zlib.decompress(base64.b64decode(output['zlib_json']))).get('kind') != 'TranslationUnitDecl':
+        decoded = json.loads(zlib.decompress(base64.b64decode(output['zlib_json'])))
+        if decoded.get('kind') != 'TranslationUnitDecl':
             raise ValueError('Invalid cached frontend tree')
     contract = {'scope': 'Clang frontend facts for ' + source.relative_to(project).as_posix() + '/' + name,
                 'claims': ['Cached AST contains source bodies and required typed metadata for these exact inputs'],
@@ -149,7 +199,7 @@ def cached_frontend(project, source, name, command, config, headers, observe_hea
                 'limits': 'Frontend cache only; no rewrite/original equivalence or ownership claim'}
     output, observation = cached_check(project, 'c-cleanup-frontend:' + source.relative_to(project).as_posix() + ':' + name,
                                       [{'path': str(source)}], contract, run, validate)
-    return json.loads(zlib.decompress(base64.b64decode(output['zlib_json']))), observation['hit']
+    return decoded, observation['hit']
 
 
 def terminal_guard_macro_facts(preprocessed):
@@ -158,8 +208,9 @@ def terminal_guard_macro_facts(preprocessed):
     unsafe = {'__COUNTER__', '_Pragma', '__pragma'}
     literal_unsafe=set(unsafe)|{'typeof','__typeof','__typeof__','typeof_unqual','__typeof_unqual','__typeof_unqual__','__auto_type','_Generic','__builtin_choose_expr'}
     position_unsafe={'__builtin_COLUMN','__builtin_source_location'}
-    shapes=defaultdict(set);usage=defaultdict(list);int_widths=[];long_widths=set()
+    shapes=defaultdict(set);usage=defaultdict(list);int_widths=[];long_widths=set();assertions=defaultdict(list);assertion_undefined=False
     for line in preprocessed.decode('utf-8', errors='replace').splitlines():
+        assertion_undefined |= bool(re.match(r'^\s*#\s*undef\s+XASSERT\b', line))
         match = re.match(r'^\s*#\s*define\s+([A-Za-z_]\w*)(.*)$', line)
         if not match:
             continue
@@ -180,6 +231,17 @@ def terminal_guard_macro_facts(preprocessed):
         if name=='__INT_MAX__':int_widths.append(body.strip()=='2147483647')
         if name=='__SIZEOF_LONG__':long_widths.add(body.strip())
         tokens = list(TOKEN.finditer(body))
+        if name == 'XASSERT':
+            spellings = [t.group() for t in tokens if t.lastgroup != 'comment']
+            parameter = shape[0] if shape and len(shape) == 1 else None
+            prefix = ['do', '{', 'if', '(', '!', '(', parameter, ')', ')']
+            tail = ['}', 'while', '(', '0', ')']
+            call = ['abort', '(', ')', ';']
+            debug = ['fprintf', '(', 'stderr', ',', '"%s:%d: Assertion failed: %s\\n"', ',',
+                     '__FILE__', ',', '__LINE__', ',', '#', parameter, ')', ';']
+            assertions[name].append(bool(parameter) and spellings in (
+                prefix + call + tail, prefix + ['{'] + call + ['}'] + tail,
+                prefix + ['{'] + debug + call + ['}'] + tail))
         if shape is not None:usage[name].append(tuple(sum(t.lastgroup=='identifier' and t.group()==p for t in tokens) for p in shape))
         definitions[name].update(t.group() for t in tokens if t.lastgroup == 'identifier' and t.group() not in parameters)
         if any(t.group() in ('##', '%:%:') for t in tokens):
@@ -203,6 +265,7 @@ def terminal_guard_macro_facts(preprocessed):
             if not added:break
             rejected.update(added)
     return {'macros': sorted(definitions), 'unsafe': sorted(unsafe),
+            'active_xassert':not assertion_undefined and bool(assertions['XASSERT']) and all(assertions['XASSERT']),
             'literal_unsafe':sorted(literal_unsafe|position_unsafe),'literal_position_unsafe':sorted(position_unsafe),
             'literal_int32':bool(int_widths) and all(int_widths),
             'literal_long_bits':int(next(iter(long_widths)))*8 if len(long_widths)==1 and long_widths<={'4','8'} else None,
@@ -310,12 +373,16 @@ class CleanupAnalyzer(CleanupPatterns):
     def __init__(self, tree, data, source, config):
         self.tree, self.data, self.source, self.config = tree, data, source, config
         self.nodes, self.parents, self.refs, self.functions = {}, {}, defaultdict(list), []
+        # A frontend tree and source bytes stay fixed for one analyzer
+        self._span_cache, self._editable_cache, self._syntax_identity_cache = {}, {}, {}
+        self._source_location_observer = False
         self.aliases = {}
         self.blocked = Counter()
         self.relay_deferrals = defaultdict(set)
         self.literal_deferrals = defaultdict(set)
         unsupported_methods=set()
         for node, parents in walk(tree):
+            self._source_location_observer |= node.get('kind') == 'SourceLocExpr'
             if (node.get('kind') in ('CXXMethodDecl', 'CXXConstructorDecl', 'CXXDestructorDecl', 'CXXConversionDecl')
                     and node.get('id') not in unsupported_methods
                     and physical_span(node, source) and any(n.get('kind') == 'CompoundStmt' for n in node.get('inner', []))):
@@ -341,6 +408,12 @@ class CleanupAnalyzer(CleanupPatterns):
         return name
 
     def span(self, node):
+        key = id(node)
+        if key not in self._span_cache:
+            self._span_cache[key] = (node, self.uncached_span(node))
+        return self._span_cache[key][1]
+
+    def uncached_span(self, node):
         span = physical_span(node, self.source)
         return span if span and 0 <= span[0] <= span[1] <= len(self.data) else None
 
@@ -349,6 +422,12 @@ class CleanupAnalyzer(CleanupPatterns):
         return self.data[slice(*span)].decode('utf-8') if span else None
 
     def editable(self, node):
+        key = id(node)
+        if key not in self._editable_cache:
+            self._editable_cache[key] = (node, self.uncached_editable(node))
+        return self._editable_cache[key][1]
+
+    def uncached_editable(self, node):
         span = self.span(node)
         if not span:
             return False
@@ -379,8 +458,9 @@ class CleanupAnalyzer(CleanupPatterns):
         statement = parents[-1] if parents else {}
         siblings = statement.get('inner', [])
         if (decl.get('kind') != 'VarDecl' or statement.get('kind') != 'DeclStmt'
-                or not self.editable(statement) or any(n.get('kind') != 'VarDecl' or n.get('init')
-                or n.get('storageClass') or n.get('inner') for n in siblings)):
+                or not self.editable(statement) or any(n.get('kind') != 'VarDecl'
+                or n.get('storageClass') or n.get('inner') and not n.get('init')
+                or any(c.get('kind','').endswith('Attr') for c in n.get('inner',[])) for n in siblings)):
             return None
         if any(re.search(r'\b(?:const|volatile|restrict|_Atomic)\b', canonical(n)) for n in siblings):
             return None
@@ -391,12 +471,14 @@ class CleanupAnalyzer(CleanupPatterns):
         first = siblings[0]['loc']['offset'] - span[0]
         prefix = raw[:first].rstrip()
         prefix = re.sub(r'(?:\s*\*)+\s*$', '', prefix).rstrip()
-        # only simple uninitialized scalar/pointer declarators; no regex type inference
+        removed = {identifier} if removed is None else removed
+        if any(n['id'] in removed and n.get('init') for n in siblings):return None
+        # Keep initialized siblings verbatim; commas inside initializers stay unsupported
         parts = raw[len(prefix):].rstrip().rstrip(';').split(',')
-        names = [re.fullmatch(r'\s*\**\s*([A-Za-z_]\w*)\s*(?:\[\s*\d+\s*\])?\s*', p) for p in parts]
+        names = [re.fullmatch(r'\s*\**\s*([A-Za-z_]\w*)\s*(?:\[\s*\d+\s*\])?\s*(?:=\s*[\s\S]+)?', p) for p in parts]
         if not all(names) or [m[1] for m in names] != [n['name'] for n in siblings]:
             return None
-        kept = [p.strip() for p, n in zip(parts, siblings) if n['id'] not in ({identifier} if removed is None else removed)]
+        kept = [p.strip() for p, n in zip(parts, siblings) if n['id'] not in removed]
         return [*span, prefix + ' ' + ', '.join(kept) + ';' if kept else '']
 
     def pure(self, node):
@@ -559,8 +641,64 @@ class CleanupAnalyzer(CleanupPatterns):
                 'One assignment then return; nonescaping primitive/pointer local; exact final conversion proved over declared input domain'))
         return groups
 
+    def abort_assertions(self, fn, nodes):
+        body = next((child for child in fn.get('inner', []) if child.get('kind') == 'CompoundStmt'), {})
+        if nodes is not body.get('inner'):
+            return []
+        if not self.config.get('cleanup_guard_macros', {}).get('active_xassert'):
+            return []
+        flags = self.config.get('arguments', []) + [a for p in self.config.get('configurations', {}).values() for a in p]
+        if self.source.suffix.lower() in ('.cpp', '.cc', '.cxx') or any('c++' in flag or flag == '/TP' for flag in flags):
+            return []
+        groups = []
+        for node, _ in walk(fn):
+            if node.get('kind') != 'IfStmt' or len(node.get('inner', [])) != 2 or not self.editable(node):
+                continue
+            condition, failure = node['inner']
+            statements = failure.get('inner', []) if failure.get('kind') == 'CompoundStmt' else [failure]
+            if len(statements) != 1 or statements[0].get('kind') != 'CallExpr':
+                continue
+            call = statements[0]
+            callee = self.nodes.get(ref(call.get('inner', [{}])[0]), {})
+            if callee.get('name') != 'abort' or len(call.get('inner', [])) != 1:
+                continue
+            if not (any(n.get('kind') in ('NoReturnAttr', 'C11NoReturnAttr') for n in callee.get('inner', []))
+                    or re.search(r'__attribute__\s*\(\(\s*noreturn\s*\)\)', canonical(callee))):
+                continue
+            span = self.statement_span(node)
+            if not span and failure.get('kind') == 'CompoundStmt':
+                span = self.span(node)
+            condition_span = self.span(condition)
+            if not span or not condition_span or not self.editable(condition):
+                continue
+            text = self.data[slice(*span)].decode('utf-8')
+            facts = self.config['cleanup_guard_macros']
+            spellings = list(TOKEN.finditer(text))
+            if (any(t.lastgroup == 'comment' or t.group() == '#' for t in spellings)
+                    or {t.group() for t in spellings if t.lastgroup == 'identifier'} & set(facts.get('unsafe', []))):
+                continue
+            expression = self.data[slice(*condition_span)].decode('utf-8')
+            if re.search(r'\b(?:__LINE__|__FILE__|__builtin_LINE|__builtin_FILE|__builtin_COLUMN|__builtin_source_location)\b', expression):
+                continue
+            value = unwrap(condition)
+            if value.get('kind') == 'UnaryOperator' and value.get('opcode') == '!':
+                check = self.text(value['inner'][0])
+            else:
+                check = '!(' + expression + ')'
+            replacement = 'XASSERT(' + check + ');'
+            replacement += '\n' * (text.count('\n') - replacement.count('\n'))
+            group = self.group('abort_to_xassert', fn, [[*span, replacement]],
+                'Exact no-else abort guard; actual XASSERT expands to a single condition evaluation and terminal abort in every participating profile; Debug diagnostics are intentionally added')
+            group['preserve_line_counts'] = True
+            groups.append(group)
+        if not groups:
+            return []
+        return [dict(groups[0], edits=[edit for group in groups for edit in group['edits']])]
+
     def repeated_terminal_guards(self, fn, nodes):
         # compare actual expanded semantics, never an assertion's name
+        if self._source_location_observer:
+            return []
         flags = self.config.get('arguments', []) + [a for p in self.config.get('configurations', {}).values() for a in p]
         if self.source.suffix.lower() in ('.cpp', '.cc', '.cxx') or any('c++' in flag or flag == '/TP' for flag in flags):
             return []
@@ -605,6 +743,40 @@ class CleanupAnalyzer(CleanupPatterns):
             return (kind, typ, node.get('opcode'), node.get('value'), ref(node),
                     node.get('referencedMemberDecl'), node.get('isArrow'), node.get('castKind'), node.get('name'), arg_type, tuple(children))
 
+        def comparison_operand(node):
+            while node.get('kind') == 'ParenExpr':
+                node = node['inner'][0]
+            numeric = integer(node.get('type'))
+            if node.get('kind') == 'IntegerLiteral' and numeric:
+                value = int(node['value'], 0)
+                return ('comparison_constant', value), (value, value)
+            if node.get('kind') in ('ImplicitCastExpr', 'CStyleCastExpr') and numeric:
+                child = node.get('inner', [])
+                if len(child) == 1 and integer(child[0].get('type')):
+                    key, bounds = comparison_operand(child[0])
+                    if bounds and numeric.bounds[0] <= bounds[0] and bounds[1] <= numeric.bounds[1]:
+                        return key, bounds
+            return pure_key(node), numeric.bounds if numeric else None
+
+        def condition_key(node, negate=False):
+            if pure_key(node) is None:
+                return None
+            while node.get('kind') == 'ParenExpr':
+                node = node['inner'][0]
+            children = node.get('inner', [])
+            opcode = node.get('opcode')
+            if node.get('kind') == 'UnaryOperator' and opcode == '!':
+                return condition_key(children[0], not negate)
+            if node.get('kind') == 'BinaryOperator':
+                if opcode in ('&&', '||'):
+                    logical = {'&&': '||', '||': '&&'}[opcode] if negate else opcode
+                    return ('logical', logical, *(condition_key(child, negate) for child in children))
+                if opcode in ('==', '!=', '<', '>', '<=', '>='):
+                    # Float/atomic/volatile operands have already been rejected
+                    comparison = {'==': '!=', '!=': '==', '<': '>=', '>': '<=', '<=': '>', '>=': '<'}[opcode] if negate else opcode
+                    return ('comparison', comparison, *(comparison_operand(child)[0] for child in children))
+            return ('truth', negate, pure_key(node))
+
         def guard(node):
             value = unwrap(node)
             if (value.get('kind') == 'CStyleCastExpr' and canonical(value) == 'void'
@@ -628,7 +800,7 @@ class CleanupAnalyzer(CleanupPatterns):
             noreturn |= bool(re.search(r'__attribute__\s*\(\(\s*noreturn\s*\)\)', canonical(callee)))
             if not noreturn:
                 return None
-            return pure_key(condition)
+            return condition_key(condition)
 
         def extent(node):
             span = self.statement_span(node)
@@ -682,13 +854,14 @@ class CleanupAnalyzer(CleanupPatterns):
             if not a or not b or a[1] > b[0] or self.data[a[1]:b[0]].strip():
                 continue
             spellings = [list(TOKEN.finditer(self.data[slice(*span)].decode('utf-8'))) for span in (a, b)]
-            if (not all(spellings) or spellings[0][0].group() != spellings[1][0].group()
+            if (not all(spellings) or (spellings[0][0].group() != spellings[1][0].group()
+                    and spellings[1][0].group() != 'if')
                     or any(t.lastgroup == 'comment' or t.group() == '#' for row in spellings for t in row)):
                 continue
             preserve = not self.config.get('cleanup_layout', {}).get('allow_diagnostic_line_changes', False)
             replacement = '\n' * self.data[slice(*b)].count(b'\n') if preserve else ''
             group = self.group('repeated_terminal_guard', fn, [[*b, replacement]],
-                'Equivalent adjacent terminal guards; identical pure conditions after exact integer-constant conversions; no intervening effects; failure cannot reach the second guard')
+                'Equivalent adjacent terminal guards; identical pure conditions after exact constants and comparison-only value-preserving integer conversions proved over complete source ranges; no intervening effects; failure cannot reach the second guard')
             group['terminal_guard_proof'] = key != ('noop',)
             if preserve:
                 group['preserve_line_counts'] = True
@@ -1183,6 +1356,19 @@ class CleanupAnalyzer(CleanupPatterns):
         for item in relay_review:
             identifier = item.pop('_identifier')
             item['reasons'] = sorted(self.relay_deferrals.get((item['function'], identifier), ()))
+        terminal_groups = {}
+        combined = []
+        for group in groups:
+            key = (group['rule'], group['function'])
+            if group['rule'] != 'repeated_terminal_guard':
+                combined.append(group)
+            elif key not in terminal_groups:
+                terminal_groups[key] = dict(group, edits=list(group['edits']))
+                combined.append(terminal_groups[key])
+            else:
+                terminal_groups[key]['edits'].extend(group['edits'])
+                terminal_groups[key]['terminal_guard_proof'] |= group['terminal_guard_proof']
+        groups = combined
         from refactor_c_review import literal_observations
         return {'groups': groups, 'blocked': dict(self.blocked), 'manual_review': manual_review, 'field_signs': field_signs,
                 'literal_review': literal_observations(self,groups) if 'unsigned_literal_suffix' in enabled else None,
@@ -1195,13 +1381,76 @@ def cleanup_scope_map(result):
     return dict(result['functions'], **{'@initializer:'+name:span for name,span in result.get('initializers',{}).items()})
 
 
+def cleanup_composite_scope(profiles, name, groups):
+    scopes = {tuple(cleanup_scope_map(profile)[name]) for profile in profiles.values() if name in cleanup_scope_map(profile)}
+    if len(scopes) == 1:
+        return next(iter(scopes))
+    common = max(a for a, _ in scopes), min(b for _, b in scopes)
+    # Conditional declaration attributes may change the start, never the closing brace
+    if (len({b for _, b in scopes}) != 1 or common[0] >= common[1]
+            or any(not common[0] <= a <= b <= common[1] for group in groups for a, b, _ in group['edits'])):
+        raise ValueError('Conflicting composite function scopes: ' + name)
+    return min(a for a, _ in scopes), common[1]
+
+
+def cast_consensus_units(group):
+    if group['rule'] not in ('numeric_casts', 'promotion_cast', 'unsigned_promotion_cast', 'contextual_integer_casts'):
+        return None
+    units = group.get('consensus_units')
+    if not isinstance(units, list) or not units:
+        return None
+    edits, previous_end = [], group['dependency_scope'][0]
+    for unit in units:
+        if not isinstance(unit, dict):return None
+        span, changes = unit.get('observer_scope'), unit.get('edits')
+        if (not isinstance(span, list) or len(span) != 2 or any(type(n) is not int for n in span)
+                or not previous_end <= span[0] < span[1] <= group['dependency_scope'][1]
+                or not isinstance(changes, list) or not changes):return None
+        previous_end = span[1]
+        for edit in changes:
+            if (not isinstance(edit, list) or len(edit) != 3 or type(edit[0]) is not int
+                    or type(edit[1]) is not int or not isinstance(edit[2], str)
+                    or not span[0] <= edit[0] < edit[1] <= span[1]):return None
+            edits.append(tuple(edit))
+    if sorted(edits) != sorted(map(tuple, group['edits'])) or len(set(edits)) != len(edits):
+        return None
+    return units
+
+
 def consensus(profiles, diagnostics=None, data=None):
     proposals = defaultdict(dict)
     for name, result in profiles.items():
         for group in result['groups']:
-            proposals[json.dumps([group['rule'], group['edits']], sort_keys=True)][name] = group
+            units = cast_consensus_units(group)
+            for unit in units or [None]:
+                candidate = (dict(group, edits=unit['edits'], observer_scope=unit['observer_scope'])
+                             if unit else group)
+                proposals[json.dumps([group['rule'], group['function'], candidate['edits'],
+                                      unit['observer_scope'] if unit else None], sort_keys=True)][name] = candidate
     result, occupied = [], []
-    ordered=list(proposals.values())
+    agreed, combined = [], {}
+    for rows in proposals.values():
+        group = next(iter(rows.values()))
+        needed = {name for name, profile in profiles.items() if group['function'] in cleanup_scope_map(profile)}
+        if set(rows) != needed:
+            if diagnostics is not None:diagnostics['profile_disagreement'] += 1
+            continue
+        if 'observer_scope' not in group:
+            agreed.append(rows)
+            continue
+        key = group['rule'], group['function']
+        if key not in combined:
+            combined[key] = {name: dict(row, edits=[], consensus_units=[]) for name, row in rows.items()}
+            agreed.append(combined[key])
+        for name, row in rows.items():
+            combined[key][name]['edits'].extend(row['edits'])
+            combined[key][name]['consensus_units'].append({'observer_scope': row['observer_scope'], 'edits': row['edits']})
+    for rows in combined.values():
+        for row in rows.values():
+            row.pop('observer_scope', None)
+            row['edits'].sort(key=lambda edit: (edit[0], edit[1], edit[2]))
+            row['consensus_units'].sort(key=lambda unit: unit['observer_scope'])
+    ordered=agreed
     if data is not None:ordered.sort(key=lambda rows:next(iter(rows.values())).get('neutral_syntax')is True)
     for rows in ordered:
         group = next(iter(rows.values()))
@@ -1217,8 +1466,42 @@ def consensus(profiles, diagnostics=None, data=None):
                     diagnostics['missing_terminal_guard_profile'] += 1
                 continue
             group = dict(group, terminal_guard_proof=True, terminal_guard_profiles=proved)
+        if group['rule'] == 'local_signedness':
+            facts = [row.get('signedness_batch') for row in rows.values()]
+            if all(isinstance(item, dict) and item.get('writes')
+                   and all(isinstance(item.get(key), list)
+                           and all(type(site) is int for site in item[key])
+                           for key in ('writes', 'dependencies')) for item in facts):
+                writes = set(facts[0]['writes'])
+                if all(set(item['writes']) == writes for item in facts):
+                    group = dict(group, signedness_batch={'writes': sorted(writes),
+                        'dependencies': sorted({site for item in facts for site in item['dependencies']})})
+                else:
+                    group = dict(group)
+                    group.pop('signedness_batch', None)
+            else:
+                group = dict(group)
+                group.pop('signedness_batch', None)
         a, b = group['dependency_scope']
         if any(a < d and c < b for c, d in occupied):
+            if group['rule'] == 'local_signedness' and group.get('signedness_batch'):
+                prior = [selected for selected in result if selected['function'] == group['function']]
+                if (len(prior) == 1 and prior[0]['rule'] == 'local_signedness'
+                        and prior[0]['dependency_scope'] == group['dependency_scope']
+                        and prior[0].get('signedness_batch')):
+                    selected = prior[0]
+                    old, new = selected['signedness_batch'], group['signedness_batch']
+                    edits = sorted(selected['edits'] + group['edits'], key=lambda edit: (edit[0], edit[1], edit[2]))
+                    if (not set(old['writes']) & (set(new['writes']) | set(new['dependencies']))
+                            and not set(new['writes']) & set(old['dependencies'])
+                            and not any(left[1] > right[0] for left, right in zip(edits, edits[1:]))):
+                        selected['edits'] = edits
+                        selected['signedness_batch'] = {
+                            'writes': sorted(set(old['writes']) | set(new['writes'])),
+                            'dependencies': sorted(set(old['dependencies']) | set(new['dependencies']))}
+                        selected['batched_groups'] = selected.get('batched_groups', 1) + 1
+                        selected['proof'] += '; independent declaration group joined after full profile agreement'
+                        continue
             if data is not None and group.get('neutral_syntax')is True and group['rule']=='precedence_parentheses':
                 existing=[edit for selected in result if selected['function']==group['function']for edit in selected['edits']]
                 filtered=[edit for edit in group['edits']if not any(edit[0]<d and c<edit[1]for c,d,_ in existing)]
@@ -1330,7 +1613,7 @@ def main(argv=None):
     import sys
     argv = list(sys.argv[1:] if argv is None else argv)
     if '--list-rules' in argv:
-        print(json.dumps({'rules': RULES, 'scope': 'Shared rule registry; project contracts remain in configuration'}))
+        print(json.dumps({'rules': RULES, 'file_rules': FILE_RULES, 'scope': 'Shared rule registry; project contracts remain in configuration'}))
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', type=Path)
@@ -1339,7 +1622,7 @@ def main(argv=None):
     parser.add_argument('--review-report', type=Path, help='Read compact relay triage from a saved report without a frontend pass')
     parser.add_argument('--review-kind', choices=('relays','literals'),default='relays',help='Select saved candidate inventory')
     parser.add_argument('--source', action='append')
-    parser.add_argument('--rule', action='append', choices=tuple(RULES))
+    parser.add_argument('--rule', action='append', choices=tuple(RULES) + tuple(FILE_RULES))
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--field-signs', action='store_true', help='Report field signedness evidence;review before same-width header migration')
     parser.add_argument('--spacing-only', action='store_true')
@@ -1366,6 +1649,33 @@ def main(argv=None):
         config=dict(config,field_signs=True,cleanup_rules=[])
     if args.rule:
         config['cleanup_rules'] = list(dict.fromkeys(args.rule))
+    if set(config.get('cleanup_rules', ())) & set(FILE_RULES):
+        if len(config['cleanup_rules']) != 1 or args.spacing_only or args.record_arrays_only or args.field_signs:
+            parser.error('Select one file/header rule without typed or formatting modes')
+        if digest(Path(config['compiler']).read_bytes()) != config['compiler_sha256']:
+            raise ValueError('Compiler identity changed')
+        from refactor_c_includes import run_includes, run_include_spacing
+        selected = args.source or config['sources']
+        sources = [(project / s).resolve() for s in selected]
+        if not args.source:
+            sources += [p.resolve() for base in config.get('header_roots', []) for p in Path(base).rglob('*')
+                        if p.suffix.lower() in ('.h', '.hpp') and p.is_relative_to(project / 'src')]
+        sources = list(dict.fromkeys(sources))
+        if not sources or any(not p.is_relative_to(project / 'src') or p.suffix not in ('.c', '.h', '.cpp', '.hpp', '.cc', '.cxx') for p in sources):
+            raise ValueError('Include target must be project source/header')
+        runner = run_include_spacing if config['cleanup_rules'] == ['include_block_spacing'] else run_includes
+        report = runner(project, sources, config, apply=args.apply)
+        report.update(config=str(args.config.resolve()), config_sha256=digest(args.config.read_bytes()),
+                      compiler_sha256=config['compiler_sha256'], profiles=list(config.get('configurations', {})),
+                      tool_sha256=digest(Path(__file__).with_name('refactor_c_includes.py').read_bytes()))
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(args.report, (json.dumps(report, indent=2) + '\n').encode())
+        print(json.dumps({k: report[k] for k in ('state', 'rule', 'frontend_parses', 'preprocessor_runs', 'elapsed_seconds')}
+                         | dict(candidates=len(report['candidates']), deferred=len(report['deferred']),
+                                frontend_errors=len(report['frontend_errors']), report=str(args.report))))
+        if report['frontend_errors'] and args.apply:
+            raise RuntimeError('Duplicate include proof failed; no edits applied')
+        return
     if args.record_arrays_only:
         if args.spacing_only or args.rule or args.field_signs:
             parser.error('--record-arrays-only is a separate formatting pass')
@@ -1414,14 +1724,10 @@ def main(argv=None):
             if digest(Path(name).read_bytes()) != expected:
                 raise ValueError('Header changed: ' + name)
     check_inputs()
-    def observe_headers():
-        paths = {Path(p) for p in config.get('header_paths', [])} | {Path(p) for p in config.get('header_inputs', {})}
-        for directory in config.get('header_roots', []):
-            paths.update(p for p in Path(directory).rglob('*') if p.suffix.lower() in ('.h', '.hpp', '.inc'))
-        return {str(p.resolve()): digest(p.read_bytes()) for p in sorted(paths)}
-    header_snapshot = observe_headers()
+    observe_headers = HeaderObserver(config)
+    header_snapshot = observe_headers(force=True)
     def header_drift():
-        current = observe_headers()
+        current = observe_headers(force=True)
         return [p for p in set(current) | set(header_snapshot) if current.get(p) != header_snapshot.get(p)]
     report = {'state': 'ANALYZING', 'apply': args.apply, 'passes': [], 'frontend_parses': 0, 'frontend_cache_hits': 0,
               'analysis_runs': 0, 'analysis_cache_hits': 0,
@@ -1455,15 +1761,17 @@ def main(argv=None):
                     headers = observe_headers()
                     try:
                         def compute():
-                            tree, hit = cached_frontend(project, s, name, cmd, config, headers, observe_headers)
+                            tree, hit = cached_frontend(project, s, name, cmd, config, headers,
+                                                        lambda: observe_headers(force=True))
                             stats['frontend_parses'] += not hit
                             stats['frontend_cache_hits'] += hit
                             job_config = config
                             layout = config.get('cleanup_layout', {})
                             enabled = config.get('cleanup_rules', list(RULES))
-                            if (layout.get('vectors') and 'vector_named_components' in enabled or 'bounded_magnitude' in enabled
-                                    or 'repeated_terminal_guard' in enabled or 'local_value_forwarding' in enabled or 'unsigned_literal_suffix' in enabled):
-                                facts, _ = cached_macro_names(project, s, name, cmd, config, headers, observe_headers, guard_facts=True)
+                            if (layout.get('vectors') and 'vector_named_components' in enabled or 'bounded_magnitude' in enabled or 'word_magnitude' in enabled
+                                    or 'signed_half' in enabled or 'narrow_sign_extension' in enabled or 'repeated_terminal_guard' in enabled or 'abort_to_xassert' in enabled or 'local_value_forwarding' in enabled or 'unsigned_literal_suffix' in enabled):
+                                facts, _ = cached_macro_names(project, s, name, cmd, config, headers,
+                                                              lambda: observe_headers(force=True), guard_facts=True)
                                 job_config = dict(config, cleanup_macro_names=facts['macros'], cleanup_guard_macros=facts)
                             output = parse_source(s, cmd, job_config, analyzer_class=CleanupAnalyzer, tree=tree)
                             stats['analysis_runs'] += 1
@@ -1471,7 +1779,7 @@ def main(argv=None):
                                 generated = {c for v in layout.get('vectors', {}).values() for c in v['components']}
                                 generated.update(v['member'] for views in layout.get('array_views', {}).values() for v in views.values())
                                 output['component_macro_collisions'] = sorted(generated & set(facts['macros']))
-                            if observe_headers() != headers:
+                            if observe_headers(force=True) != headers:
                                 raise HeaderDrift('Headers changed during cleanup analysis')
                             if digest(s.read_bytes()) != before:
                                 raise ValueError('Source changed during cleanup analysis: ' + str(s))
@@ -1539,12 +1847,12 @@ def main(argv=None):
                 if groups:
                     after = render_edits(raw, groups); scopes = []
                     by_function={}
+                    parts_by_function = defaultdict(list)
+                    for part in groups:
+                        parts_by_function[part['function']].append(part)
                     for part in groups:
                         name=part['function']
-                        function_scopes={tuple(cleanup_scope_map(profile)[name]) for profile in profiles.values() if name in cleanup_scope_map(profile)}
-                        if len(function_scopes)!=1:
-                            raise ValueError('Conflicting composite function scopes: '+name)
-                        scope=next(iter(function_scopes))
+                        scope=cleanup_composite_scope(profiles, name, parts_by_function[name])
                         if not scope[0]<=part['dependency_scope'][0]<=part['dependency_scope'][1]<=scope[1]:
                             raise ValueError('Dependency scope outside function: '+name)
                         entry=by_function.setdefault(name,dict(part,dependency_scope=list(scope),edits=[]))
@@ -1588,6 +1896,7 @@ def main(argv=None):
                 report['concurrent_edits_preserved'].append(str(path.relative_to(project)))
         raise
     finally:
+        report['header_observations'] = dict(observe_headers.stats)
         report['elapsed_seconds'] = round(time.perf_counter() - started, 3)
         args.report.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(args.report, (json.dumps(report, indent=2) + '\n').encode())

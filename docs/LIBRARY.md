@@ -9,7 +9,7 @@ Read this index, then only the section for the API/subsystem being changed. Do n
 - psx_spu.c/psx_spu.h and psx_seq.c: SPU/mixer, VAB/voice/SEQ owners, native audio/IMA/XA services
 - psx_mdec.c, psx_press.c, psx_vlc.c, psx_stream.c: MDEC/STR algorithms and PsyQ entry boundaries; xport_fmv.c owns standalone playback
 - xport_trace.c/xport_trace.h: reusable guest-memory access/observation, audit and call/device events; not a game-state owner
-- vid.h/vid_ogl.c: graphics API and current GL implementation; platform/win and platform/web own process/input/timing/audio/file services
+- vid.h/vid_ogl.c: graphics API and current GL implementation; hd_flares.h exposes [GPU flare history/resolve and explicit passthrough](VID.md#shared-flare-resolve); platform/win and platform/web own process/input/timing/audio/file services
 
 ## Reference routing
 

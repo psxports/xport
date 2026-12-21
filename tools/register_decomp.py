@@ -1,4 +1,4 @@
-"""Register reviewed audits and maintain the shared batch signature header."""
+"""Register reviewed audits and maintain the project declaration header."""
 import argparse
 import json
 import re
@@ -26,8 +26,21 @@ def signature_key(declaration):
     return normalized(match.group(1)) + "(" + ",".join(arguments) + ")"
 
 
-def update_headers(root, sources, replacements):
-    header_path = root / "src" / "batch.h"
+def declaration_header(root, header=None):
+    root = Path(root).resolve()
+    if header is None:
+        config_path = root / "xport-project.json"
+        config = json.loads(config_path.read_text(encoding="utf-8-sig")) if config_path.is_file() else {}
+        header = config.get("paths", {}).get("declaration_header", "src/batch.h")
+    if not isinstance(header, (str, Path)) or not str(header):
+        raise ValueError("Declaration header must be a nonempty project path")
+    path = (root / header).resolve()
+    path.relative_to(root)
+    return path
+
+
+def update_headers(root, sources, replacements, header=None):
+    header_path = declaration_header(root, header)
     header = header_path.read_text(encoding="utf-8")
     known = {}
     for line in header.splitlines():
@@ -70,8 +83,8 @@ def update_headers(root, sources, replacements):
     header_path.write_text(header, encoding="utf-8")
 
 
-def remove_declarations(root, symbols):
-    header_path = root / "src" / "batch.h"
+def remove_declarations(root, symbols, header=None):
+    header_path = declaration_header(root, header)
     header = header_path.read_text(encoding="utf-8")
     removed = set()
     lines = []
@@ -92,7 +105,8 @@ def remove_declarations(root, symbols):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", required=True, help="Project root containing xport-project.json")
-    parser.add_argument("--update-header", action="append", metavar="BATCH.c", help="Add new external definitions to src/batch.h; repeatable")
+    parser.add_argument("--header", metavar="HEADER", help="Override paths.declaration_header (default src/batch.h)")
+    parser.add_argument("--update-header", action="append", metavar="SOURCE", help="Add new external definitions to the declaration header; repeatable")
     parser.add_argument("--replace-declaration", action="append", default=[], metavar="SYMBOL", help="Replace a reviewed conflicting declaration; repeatable")
     parser.add_argument("--remove-declaration", action="append", default=[], metavar="SYMBOL", help="Remove a redundant SDK declaration; repeatable")
     parser.add_argument("audits", nargs="*", help="Project-relative audit JSON paths")
@@ -102,9 +116,9 @@ def main():
         parser.error("provide audits, --update-header or --remove-declaration")
     root = Path(args.project).resolve()
     if args.remove_declaration:
-        remove_declarations(root, set(args.remove_declaration))
+        remove_declarations(root, set(args.remove_declaration), args.header)
     if args.update_header:
-        update_headers(root, args.update_header, set(args.replace_declaration))
+        update_headers(root, args.update_header, set(args.replace_declaration), args.header)
     if not args.audits:
         return
     config = json.loads((root / "xport-project.json").read_text(encoding="utf-8"))

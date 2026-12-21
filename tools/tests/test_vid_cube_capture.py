@@ -41,7 +41,7 @@ class CubeCapture(unittest.TestCase):
         out.mkdir(parents=True, exist_ok=True)
         source = (ROOT / 'src/vid_ogl.c').read_text(encoding='utf-8')
         start = source.index('sint32 vid_cube_capture(')
-        end = source.index('\nsint32 vid_sample(', start)
+        end = source.index('\nstatic sint32 vid_sample_attachment(', start)
         (out / 'capture_impl.inc').write_text(source[start:end], encoding='utf-8')
         (out / 'contract.c').write_text(STUB, encoding='utf-8')
         vswhere = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'

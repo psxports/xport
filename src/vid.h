@@ -233,6 +233,8 @@ extern "C"
     sint32 vid_blit_target_region(VID_TARGET *source, VID_RECT region, sint32 stencil);
     sint32 vid_prepare_target(VID_TARGET *target, uint32 width, uint32 height);
     sint32 vid_capture_target(VID_TARGET *destination);
+    // copy current RGBA8 color to a prepared texture in draw order
+    sint32 vid_capture_target_color(VID_TARGET *destination);
     sint32 vid_target_select_mip(VID_TARGET *target, uint32 level);
     sint32 vid_target_select_cube_face(VID_TARGET *target, uint32 face);
     sint32 vid_target_select_depth_layer(VID_TARGET *target, uint32 layer);
@@ -250,6 +252,8 @@ extern "C"
     sint32 vid_mask_available(void);
     // Queue one color probe at normalized coordinates within the current viewport
     sint32 vid_sample(VID_SAMPLE *sample, float x, float y);
+    // queue a color probe from the active target's surface attachment
+    sint32 vid_sample_surface(VID_SAMPLE *sample, float x, float y);
     // Fade subsequent custom-shader draws through a fog color into transparency
     void vid_fog(const VID_FOG *fog);
     sint32 vid_end(void);

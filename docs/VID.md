@@ -6,6 +6,8 @@ For original PS1 texture decoding and selective palette-aware bilinear filtering
 
 ## Build
 
+VID does not poll the GL error queue during initialization, uploads, copies or presentation. Shader compile/link status, framebuffer completeness, native swap results and WebGL context loss remain explicit checks. Successful submission does not assert that every driver allocation succeeded.
+
 Windows VID calls `wglSwapIntervalEXT(1)` when the extension is available; its absence or a failed call does not reject initialization. `SwapBuffers` paces presentation when VSync is active; Windows render-wait helpers add no software FPS limiter. Physical PS1 field timing stays independent. Web continues using `requestAnimationFrame`.
 
 Successful screen presentation owns pacing. Windows waits in `SwapBuffers` with the configured swap interval. Web `vid_end` closes the frame before calling `xport_present_complete`, which yields to `requestAnimationFrame` and records the serviced physical field. Legacy `vid_blit` submissions return after swapping so polling the PS1 devices can update the screen without an additional animation-frame wait. Legacy game loops retain their PS1 clock and VSync pacing. The fullscreen FMV loop calls `xport_present_complete` after its screen submission. Offscreen targets, cancelled/failed frames, zero-sized output and headless frames do not yield. Presentation does not advance game simulation. Hidden tabs follow browser throttling.
@@ -84,6 +86,53 @@ Native GP0(E6) uses the existing GPU mask owner for primitive writes: bit0 force
 
 The game stores semantic resource selections and VID references. It never allocates GPU objects, performs GPU uploads or inspects GL handles.
 
+## Shared flare resolve
+
+Include `hd_flares.h`; the implementation is linked with `vid_ogl.c` on Windows and WebGL2. `HD_FLARES` owns render-only GPU visibility/reduction history for one view. It never reads pixels back, waits for a query, presents, polls input or advances game state. The game supplies its existing source predicate and effect composition; this is not a universal depth-occlusion algorithm.
+
+`hd_flares_create(config)` accepts two explicit modes:
+
+- `HD_FLARES_GPU`: positive width/height up to16384, `VID_RGBA8` or `VID_RGBA16F`, an already compiled `VID_SHADER*`, and `history_aux < VID_AUX_TEXTURES`. It owns three small fixed-size targets, a fullscreen triangle and a material. The supplied shader remains caller-owned; the material retains its reference. Shader compilation belongs to application warmup, never resolve
+- `HD_FLARES_PASSTHROUGH`: only mode is required; zero dimensions/format and NULL shader are valid. No GPU resources or passes are created. Read/resolve returns `constant_visibility=1`, `ready=1`, `previous_ready=updated=0`, and NULL current/previous. This preserves games whose existing flare semantics do not test occlusion
+
+`hd_flares_vertex_shader()` returns an optional fullscreen vertex source for `vid_shader_create`. It writes clip-space `aPos`, bottom-left `vUV` in0..1, white `vColor`, and zero depth/fog varyings. A caller may use another compatible shader. The resolve shader receives ordinary VID `uTex`, `uAux*`, `uParams[2]` and caller-declared `uDraw`; no vectors or channels are secretly reserved. `HD_FLARES_FRAME.texture/aux/params/uniforms/uniform_vectors` supply them. The configured auxiliary slot is reserved for committed current history: SDK overrides that entry, using NULL before the first accepted result. Pass readiness explicitly in a caller parameter and skip unavailable-history reads. An active ordinary sampler2D with a NULL texture receives VID's neutral black texture; that alone does not establish logical readiness.
+
+`hd_flares_read(owner,result)` returns committed current/previous textures and readiness only. A successful GPU `hd_flares_resolve(owner,frame,result)` renders after the world, outside any active VID frame, to the spare offscreen target. The returned current is pending, previous is committed current, and `updated=1`. Read still returns the unmodified committed pair. Sources may use a color marker, surface mask, raw depth or another completed texture; the game shader defines taps, reduction, threshold, channel encoding, boundary checks and coordinate conversion. Result textures may be sampled in vertex or fragment shaders, including to change geometry size from an integer count. Use nearest sampling/texelFetch for encoded counts. Source data/layout and stable source ID/generation-to-slot remapping remain game-owned; the table has no fixed source-count limit beyond configured dimensions.
+
+Every updated result needs `hd_flares_finish(owner,accepted)` after the consuming frame ends/cancels. Acceptance rotates pending→current and old current→previous, and records the caller's `uint64 stamp`. Rejection preserves both committed images and their stamp, so the same stamp can be retried. Three targets prevent a rejected update from overwriting the older committed image. Only one pending update is allowed: another resolve returns0 until finish/reset. Resolve failure also returns0, retains committed history/stamp, and cancels only a frame that resolve itself began. Calling it inside an active frame fails without cancelling that caller's frame. All effective primary/auxiliary inputs are checked against the pending output to prevent texture feedback.
+
+`hold`, or a stamp equal to the last accepted stamp, returns the committed pair with `updated=0`, without a GPU pass or pending transaction; finish is then a no-op. The owner imposes no clock: the game chooses simulation tick or presentation sequence, fade and interpolation policy. Distinct non-equal stamps update; reseed/reset when a clock epoch changes. For a one-presentation delay capture committed current through read before resolve. For immediate visibility use pending current after resolve. For tick interpolation preserve the committed current/previous pair on repeated renders. A held first frame after reset remains unready and the game chooses its initial visibility.
+
+`hd_flares_reset` drops pending/ready/stamp state without freeing capacity or clearing GPU images. Reset source mappings together on scene/view/camera/viewport identity, resize, OG/HD handoff or another history discontinuity. Reset/finish are safe for NULL; passthrough reset/finish are no-ops. Passthrough read/resolve requires no VID frame boundary and resolve accepts NULL frame. GPU resolve requires a non-NULL frame/result. All API errors report0; outputs from a failed resolve must not be consumed as a new result.
+
+Results are borrowed until the next mutation of that owner; do not free/commit their textures or cache them across resolve/finish/reset/free. Queue needed draws before reusing a target; VID retains submitted resources until completion/cancellation. Inputs and uniforms must be valid during resolve; VID copies draw uniforms. Game cleanup frees owners before `vid_free`; `vid_free` also disposes remaining owners before their resources/context. Do not retain an owner across context teardown. Freeing while commands refer to its images retains their queued storage through normal VID ownership, but new owner calls after free are invalid.
+
+Typical GPU order:
+
+```c
+HD_FLARES_RESULT history, pending;
+hd_flares_read(flares, &history);
+// finish the world offscreen before resolving
+if (!hd_flares_resolve(flares, &frame, &pending))
+    return 0;
+// compose the completed world, flares and UI in one final frame
+// choose history or pending according to the game's existing delay
+sint32 accepted = compose_frame(&history, &pending);
+hd_flares_finish(flares, accepted);
+```
+
+The game must preserve stencil/mask and its final composition when separating an existing frame into world/resolve/foreground. A masked target's stencil contract is not replaced by a sampleable depth target. A GPU world pass and resolve must never cause intermediate presentation. Raw GL depth conventions (normal near0/far1 or reversed), source UV origin, viewport bounds, offscreen captures, pause and extra-view history updates must be explicit in project policy. Games with no occlusion must use passthrough or keep resolve absent rather than acquire a new delay/depth test.
+
+Actual-backend contract/pixel checks:
+
+```text
+python -B tools/tests/test_hd_flares.py
+python -B tools/tests/test_hd_flares.py --architecture x64
+python -B tools/tests/test_hd_flares.py --web
+```
+
+These check RGBA8/RGBA16F, current/previous rollback/retry, initial/held/same-stamp results, independent views, reset, nested-frame/feedback/selection/submission failures, retained shader lifetime, passthrough and zero runtime readback. Test-only pixel readbacks verify output; they are not part of the shared API. Consuming projects still verify their shader predicates, ordering, pause/mode/resize/split behavior and final builds under [BUILD_POLICY.md](BUILD_POLICY.md).
+
 ## GPU image feedback
 
 `vid_target_create_scene_ldr()` pairs the ordinary RGBA8 color/depth-renderbuffer target with the same R8 surface attachment. It retains LDR saturation for color operations; `vid_target_create_scene()` keeps its HDR color and sampleable depth. `vid_target_copy` copies color0 and, when both targets own a surface attachment, its R8 contents and GPU version as well. It does not copy depth.
@@ -99,6 +148,8 @@ The game stores semantic resource selections and VID references. It never alloca
 `vid_clear_viewport(red, green, blue, stencil)` queues a solid color clear with alpha one inside the current viewport. Requesting stencil also clears mask bit zero on the selected masked target. Depth is preserved.
 
 `vid_prepare_target(target, width, height)` allocates the requested storage for a plain RGBA8 target outside a frame. Same-size storage keeps its completed contents. `vid_capture_target(destination)` queues a full color and stencil snapshot from the selected fixed-size masked target into a distinct prepared masked target of the same extent. The capture includes earlier draws and excludes later draws. The queue retains the destination until end or cancellation.
+
+`vid_capture_target_color(destination)` queues a full RGBA8 color snapshot from the selected two-dimensional target into distinct prepared RGBA8 storage of the same frame extent. It uses a GPU texture copy through `glCopyTexSubImage2D`, with no CPU pixel readback or framebuffer blit. The selected framebuffer and its depth/stencil contents remain available to subsequent draws, which may sample the destination texture in the same queue. The destination is retained until end or cancellation.
 
 `vid_target_select_mip(target, level)` selects a nonzero mip of a ready RGBA8/RGBA16F 2D color target for an offscreen frame. Set a finite mip count with `vid_tex_set_mip_levels` before capture. The base dimensions remain unchanged; viewport coordinates refer to the selected mip. It allocates the configured chain and validates each mip FBO on first use/resize, then reuses storage. Mip passes preserve the base texture version and take ownership of custom mip contents: later trilinear sampling does not generate over them. Only sample levels already supplied for the current base image; producing the complete chain is the caller's responsibility. Rendering the base/resize invalidates prior contents. Feedback, queued lifetime and cancellation rules still apply; use a distinct scratch texture between H/V passes. Cube, array, depth, base-level and out-of-range selections are rejected. This path has no depth or surface attachment and never presents
 
@@ -158,7 +209,7 @@ The draw list preserves submission order. Materials select depth test/write, ble
 
 - Supply shader bodies without a version header; VID prepends GLSL 330 core on Windows or GLSL ES 300 with highp float/int on Web
 - Bind `aPos` at location 0, `aUV` at 1 and `aColor` at 2. The 3D layouts additionally bind normals at 3 and effect parameters at 4. Compact layouts bind integer texture attributes at 5 and rectangle attributes at 6 through `glVertexAttribIPointer`; use `uvec4` / `uvec2` inputs and matching flat fragment varyings. The game defines shader names and field meaning
-- Emit `gl_Position`, `vUV`, `vColor`, `vDepth` and `vFog` to match the supplied fragment prefix. Initialize every output on clipped/special-case paths
+- Emit `gl_Position`, `vec2 vUV`, `vec4 vColor`, `float vDepth` and `vec2 vFog` to match the supplied fragment prefix. Initialize every output on clipped/special-case paths, including `vFog=vec2(0.0)` when the stage does not use VID fog. WebGL checks varying type agreement even when a native linker removes an unused input
 - Declare `uniform vec4 uDraw[N]`, where `N <= VID_UNIFORM_VECTORS`. Call `vid_uniforms(values, N)` inside an active frame before the corresponding `vid_pass`, `vid_submit` or `vid_draw`. VID copies each call into immutable frame-owned storage; queued commands reference that snapshot until end/cancellation. Subsequent source-array changes or calls cannot affect an earlier draw; callers never lend stack storage to the queue. The supplied count must fit the declared array
 - `vid_uniforms(NULL, 0)` clears subsequent command parameters. `vid_begin` also clears them; shader compilation and uniform upload remain private to VID
 - Commit static meshes once after asset preparation. Changing matrices or lighting updates draw parameters without committing or uploading vertices again. Dynamic meshes retain capacity and commit generated source vertices each frame
@@ -173,6 +224,8 @@ Native bank geometry and all unique static shore/environment groups share one im
 Shaders, VRAM, curve texture and growing dynamic buffer capacities live until application shutdown. Race reset frees level meshes/indices and impact texture, retains common resources and resets interpolation history. VID owns all GPU objects and uploads
 
 `vid_sample(sample, x, y)` queues a single color-pixel read at that point in submission order. Coordinates are normalized within the current viewport, top-left origin, each in `[0, 1)`. The queue retains the sample until end or cancellation. Reads occur from the current draw target before swap, after earlier commands and before later commands. Resize uses the same rescaled viewport as draws. Cancellation preserves the previous result; an unrendered/minimized frame does not update it. OGL uses synchronous `glReadPixels`; limit probes to required pixels
+
+`vid_sample_surface(sample, x, y)` follows the same ordering, viewport, lifetime and cancellation contract, but reads attachment1 of the active surface target. It returns0 when no surface attachment is selected. An R8 surface produces its normalized value in the red byte of `vid_sample_color`; green and blue are zero. The query restores the prior read buffer, so following color probes still read color0. The game defines and resolves the surface values before probing; VID assigns no stencil or gameplay meaning to them.
 
 RapidRacer submits the sun before world geometry and the six lens ghosts after world geometry. It queues a center-pixel probe before HUD. The following frame uses the RGB555-white predicate and original 10/20-step fade; per-view probes persist across races, while fade/validity reset with the game renderer. Direction, projection and ghost positions use float math. Paused rendering does not update fade or probes
 

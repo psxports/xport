@@ -18,6 +18,13 @@
                 abort(); \
             } \
         } while (0)
+#elif defined(XPORT_ASSERT_ALWAYS) && XPORT_ASSERT_ALWAYS
+    #define XASSERT(x) \
+        do \
+        { \
+            if (!(x)) \
+                abort(); \
+        } while (0)
 #else
     #define XASSERT(x) ((void)0)
 #endif
@@ -115,6 +122,12 @@ typedef union
 #endif
 #ifndef XPORT_PAD_HACK
     #define XPORT_PAD_HACK 0
+#endif
+#ifndef XPORT_PAD_DEFAULT_ANALOG
+    #define XPORT_PAD_DEFAULT_ANALOG 0
+#endif
+#if XPORT_PAD_DEFAULT_ANALOG != 0 && XPORT_PAD_DEFAULT_ANALOG != 1
+    #error XPORT_PAD_DEFAULT_ANALOG must be 0 or 1
 #endif
 #ifndef XPORT_AUDIO_VBLANK_QUEUE
     #define XPORT_AUDIO_VBLANK_QUEUE 0

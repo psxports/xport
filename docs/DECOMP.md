@@ -39,7 +39,7 @@ Resume existing modules without relocation. Name new modules src/batch_1.c, batc
 
 Form each batch as an exact in-context working copy. The translator owns it exclusively during decompilation and guarantees no other process edits it. Create no file before emitting its completed contents; never reread/reload the pending batch. Accumulate whole audited functions/corrections in context, then emit the complete module once before the next `batch_*.c`. Body audits/bindings may wait for one end-of-goal pass against emitted sources/current hashes.
 
-Use one signature registry, `src/batch.h`, included by every batch C/C++ module; do not duplicate shared declarations locally. On each batch emission run `python -B [XPORT_ROOT]/tools/register_decomp.py --project PROJECT_ROOT --update-header src/batch_N.c`; add declarations for all nonstatic functions and newly needed cross-module callees to `batch.h` in that step. Keep `static` helpers local; preserve guest-address/native-pointer domains and argument widths. Reconcile duplicate signatures without forwarding wrappers.
+Every batch C/C++ module includes one registry (`paths.declaration_header`, default `src/batch.h`); do not duplicate declarations locally. On each emission run `python -B [XPORT_ROOT]/tools/register_decomp.py --project PROJECT_ROOT --update-header src/batch_N.c`; publish all nonstatic functions and required cross-module callees there. Keep `static` helpers local; preserve guest-address/native-pointer domains and argument widths. Reconcile duplicate signatures without forwarding wrappers.
 
 ## Runtime boundaries
 

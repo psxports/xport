@@ -471,6 +471,7 @@ extern "C"
         void psx_wait_signal_service(uint32 slot);
         void psx_sync_callbacks(void);
         void psx_native_set_vblank_present(sint32 enabled);
+        void psx_native_vblank_rebase(void);
         void psx_native_poll_events(void);
         sint32 psx_vblank_failed(void);
         sint32 psx_vblank_bind_host_counter(uint32 *counter);

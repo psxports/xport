@@ -6,6 +6,15 @@
 #include "psx.h"
 #include "psx_xa.h"
 
+#ifndef XPORT_LIBSND_GUEST_CALLBACKS
+    #define XPORT_LIBSND_GUEST_CALLBACKS 1
+#endif
+#if !XPORT_LIBSND_GUEST_CALLBACKS
+    #if !defined(XPORT_NATIVE_VM) || !XPORT_NATIVE_VM || !defined(XPORT_NATIVE_VAB) || !XPORT_NATIVE_VAB || !defined(XPORT_NATIVE_SEQUENCE) || !XPORT_NATIVE_SEQUENCE
+        #error Disabling guest LIBSND callbacks requires native VM, VAB and SEQ owners
+    #endif
+#endif
+
 #define SPU_RAM_SIZE 0x80000u
 #define SPU_VOICE_COUNT 24
 #define SPU_SAMPLE_RATE 44100
@@ -751,7 +760,9 @@ extern "C"
     } SpuVmGuestFlushBinding;
 
     typedef uint32 (*SpuVmGuestMaskOperation)(sint32 mode, uint32 voices);
+#if XPORT_LIBSND_GUEST_CALLBACKS
     uint32 spu_sequence_guest_flush(const SpuVmGuestFlushBinding *flush, SpuVmGuestMaskOperation noise, SpuVmGuestMaskOperation reverb);
+#endif
 
     typedef struct SpuVmGuestInitializeBinding
     {
@@ -780,7 +791,9 @@ extern "C"
         sint32 (*transfer_mode)(sint32 mode);
     } SpuVabGuestOpenOps;
 
+#if XPORT_LIBSND_GUEST_CALLBACKS
     sint32 spu_vab_open_head_guest(uint32 header, sint16 requested_bank, uint32 allocator, uint32 argument, const SpuVabGuestOpenBinding *open, const SpuVabGuestOpenOps *ops);
+#endif
 
     typedef struct SpuHeapBinding
     {
@@ -862,6 +875,8 @@ extern "C"
     } SpuKeyControl;
 
     extern SpuKeyControl *const spu_key_control;
+    uint32 spu_set_pitch_lfo_voice(uint32 mode, uint32 mask);
+    uint32 spu_set_irq_mode(uint32 mode);
     uint32 spu_set_key(sint32 on_off, uint32 voice_bit);
     uint32 _SsUtResolveADSR(uint16 first, uint16 second, uint16 *fields);
     uint32 _SsUtBuildADSR(const uint16 *fields, uint16 *first, uint16 *second);

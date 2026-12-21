@@ -245,6 +245,94 @@ class ProjectContextTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     context.queue(self.root, self.config)
 
+    def replacement_retirement_document(self):
+        backend = self.root / 'src/backend.c'
+        backend.write_text('void backend(void) { transfer(); }\n')
+        contract = context.reference(self.root, '@xport/docs/DECOMP_REFERENCE.md')
+        quote = next(line for line in contract.read_text(encoding='utf-8').splitlines()
+                     if line.startswith('Fullscreen movies call xport_fmv_play;'))
+        current = {'source': 'src/backend.c', 'symbol': 'backend',
+                   'source_body_sha256': context.source_body(self.root, 'src/backend.c', 'backend')['sha256']}
+        entry = {'image': 'MAIN', 'address': 0x80010000, 'sha256': 'original',
+                 'reason': 'native_movie_replacement', 'reviewed': True,
+                 'scope': 'Reviewed native movie lifecycle and removed unused control',
+                 'source': 'src/owner.c', 'symbol': 'owner', 'source_body_sha256': 'a' * 64,
+                 'authorization': {'kind': 'runtime_game_movie', 'path': '@xport/docs/DECOMP_REFERENCE.md',
+                                   'sha256': context.digest(contract), 'quote': quote},
+                 'evidence': [{'path': 'status/audit.txt', 'sha256': context.digest(self.root / 'status/audit.txt')}],
+                 'native_retirement': {'kind': 'native_unused_interface', 'reason': 'Removed unconsumed project control',
+                                       'current_contract': 'movie.lifecycle', 'evidence': ['status/audit.txt']},
+                 'current_bindings': [current]}
+        self.config['analysis'] = {'decompilation_exclusions': 'status/exclusions.json'}
+        return {'schema': 3, 'native_replacements': [entry]}
+
+    def test_native_replacement_retirement_keeps_identity_and_current_body_checks(self):
+        document = self.replacement_retirement_document()
+        self.source.unlink()
+        path = self.root / 'status/exclusions.json'
+        path.write_text(json.dumps(document))
+        self.assertEqual(context.queue(self.root, self.config)['excluded_occurrences'], 1)
+        self.assertFalse(context.function_summary(self.root, self.config, 'MAIN', 0x80010000)['decompiled'])
+        for mutation in ['kind', 'reason', 'contract', 'evidence', 'missing_evidence', 'history',
+                         'outside_history', 'current', 'stale_current', 'nested', 'authority', 'original']:
+            with self.subTest(mutation=mutation):
+                invalid = json.loads(json.dumps(document))
+                entry = invalid['native_replacements'][0]
+                if mutation in ('kind', 'reason'):
+                    entry['native_retirement'][mutation] = ''
+                elif mutation == 'contract':
+                    entry['native_retirement']['current_contract'] = ''
+                elif mutation == 'evidence':
+                    entry['native_retirement']['evidence'] = []
+                elif mutation == 'missing_evidence':
+                    entry['native_retirement']['evidence'] = ['status/missing.txt']
+                elif mutation == 'history':
+                    entry['source_body_sha256'] = 'stale'
+                elif mutation == 'outside_history':
+                    entry['source'] = '../outside.c'
+                elif mutation == 'current':
+                    entry['current_bindings'] = []
+                elif mutation == 'stale_current':
+                    entry['current_bindings'][0]['source_body_sha256'] = 'stale'
+                elif mutation == 'nested':
+                    entry['current_bindings'][0]['native_retirement'] = entry['native_retirement']
+                elif mutation == 'authority':
+                    entry['authorization']['sha256'] = 'stale'
+                else:
+                    entry['sha256'] = 'stale'
+                path.write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    context.queue(self.root, self.config)
+
+    def test_native_replacement_retirement_rejects_live_copy_and_relocated_marker(self):
+        document = self.replacement_retirement_document()
+        path = self.root / 'status/exclusions.json'
+        path.write_text(json.dumps(document))
+        self.source.write_text('void owner(void) { work(); }\n')
+        with self.assertRaisesRegex(ValueError, 'current body'):
+            context.queue(self.root, self.config)
+        self.source.unlink()
+        (self.root / 'src/moved.c').write_text('void moved(void) { FUNCTION_MARKER(0x80010000,"MAIN"); work(); }\n')
+        with self.assertRaisesRegex(ValueError, 'current marker'):
+            context.queue(self.root, self.config)
+
+    def test_native_replacement_retired_dependency_preserves_active_root_checks(self):
+        document = self.replacement_retirement_document()
+        entry = document['native_replacements'][0]
+        dependency = {key: entry[key] for key in ('source', 'symbol', 'source_body_sha256',
+                                                 'native_retirement', 'current_bindings')}
+        dependency.update(source='src/old.c', symbol='old')
+        entry.pop('native_retirement')
+        entry.pop('current_bindings')
+        entry['source_body_sha256'] = context.source_body(self.root, 'src/owner.c', 'owner')['sha256']
+        entry['dependencies'] = [dependency]
+        path = self.root / 'status/exclusions.json'
+        path.write_text(json.dumps(document))
+        self.assertEqual(context.queue(self.root, self.config)['excluded_occurrences'], 1)
+        self.source.write_text(self.source.read_text().replace('work();', 'changed();'))
+        with self.assertRaisesRegex(ValueError, 'Stale native replacement body'):
+            context.queue(self.root, self.config)
+
     def test_formatter_rebinds_only_current_unchanged_tokens(self):
         self.source.write_text('void owner(void) { FUNCTION_MARKER(0x80010000,"MAIN"); work(); }\n')
         self.bind()
@@ -454,6 +542,27 @@ class ProjectContextTests(unittest.TestCase):
         self.assertFalse(result['decompiled'])
         self.assertEqual(result['candidate_source']['source'], 'src/owner.c')
         self.assertIn('candidate_source', context.queue(self.root, self.config)['functions'][0])
+
+    def test_retirement_pins_superseded_sql_body(self):
+        self.bind()
+        document = context.ledger_document(self.root)
+        entry = document['entries'][0]
+        body = context.source_body(self.root, entry['source'], entry['symbol'])
+        entry['native_retirement'] = dict(kind='native_inline', reason='Merged into caller',
+                                          current_contract='caller', evidence=['status/audit.txt'],
+                                          retired_body_sha256=body['sha256'])
+        ledger = self.root / 'status/translation-ledger.json'
+        ledger.write_text(json.dumps(document))
+        self.source.write_text('void caller(void) { work(); }\n')
+        self.assertEqual(context.ledger_document(self.root), document)
+        for field in ('symbol', 'source', 'sha256'):
+            ledger.write_text(json.dumps(dict(entries=[dict(entry, **{field: 'changed'})])))
+            with self.assertRaisesRegex(ValueError, 'Stale SQL retirement'):
+                context.ledger_document(self.root)
+        entry['native_retirement']['retired_body_sha256'] = '0' * 64
+        ledger.write_text(json.dumps(document))
+        with self.assertRaisesRegex(ValueError, 'Stale SQL retirement'):
+            context.ledger_document(self.root)
 
     def test_sql_source_mapping_overrides_old_ledger_without_rewriting_it(self):
         legacy = self.root/'status/translation-ledger.json'

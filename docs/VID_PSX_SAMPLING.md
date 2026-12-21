@@ -30,6 +30,8 @@ Inputs and invariants:
 
 Discard an invisible result. Apply existing modulation, vertex/material alpha, fog, depth and PS1 blending afterwards. The nearest word first decides visibility. Four decoded taps exclude zero and the other STP class, mix RGB with coverage, then normalize RGB by coverage and return alpha 1. Never multiply material alpha by coverage again. This retains a hard nearest silhouette; it does not provide soft cutout antialiasing.
 
+For explicitly authorized soft additive effects, `vidPsxFilterAdditive(uv, tpage, clut, region, repeatAxes, stpClass)` returns four-tap weighted RGB without a nearest visibility test or coverage normalization. Transparent zero and taps outside the selected STP class contribute black. All taps use the existing bounded addressing/decoder hooks. Submit the returned RGB once with additive or quarter-add intensity; do not multiply it by coverage again. This opt-in policy does not change `vidPsxSample`, opaque cutouts, alpha/subtractive blending, or UI defaults. The game must define depth and mask effects for zero contributions and verify the resulting silhouette.
+
 ## Game adapters
 
 Select filtering per surface through flat metadata. Resource ownership, metadata packing, pass selection and texture-window interpretation remain game-owned. Normalize a texture window to its logical repeat region where valid; do not apply a second mask that moves bounded taps outside the image.

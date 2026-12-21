@@ -616,6 +616,44 @@ def record_array_layout(text, *, regions=None):
     return text, tables
 
 
+def format_compound_arguments(text, formatter, style):
+    """Use ordinary list layout only for C compound literals inside call arguments"""
+    masked = mask_c(text)
+    ranges = [];stack = [];cursor = 0
+    pattern = r'\(\s*(?:(?:struct|union)\s+)?[A-Za-z_]\w*\s*\)\s*(\{)'
+    for match in re.finditer(pattern, masked):
+        for offset in range(cursor, match.start()):
+            if masked[offset] == '(':
+                stack.append(offset)
+            elif masked[offset] == ')' and stack:
+                stack.pop()
+        cursor = match.start()
+        if not stack:
+            continue
+        name = re.search(r'([A-Za-z_]\w*)\s*$', masked[:stack[-1]])
+        if not name or name[1] in ('if','while','for','switch','sizeof','_Alignof','_Generic') or name[1].isupper():
+            continue
+        closing = matching(masked, match.start(1)) + 1
+        if re.search(r'(?m)^\s*#|//|\\\r?\n', text[match.start():closing]):
+            continue
+        if ranges and ranges[-1][1] >= closing:
+            continue
+        ranges.append((match.start(), closing))
+    if not ranges:
+        return text
+    command = [str(formatter), '--style={BasedOnStyle: InheritParentConfig, AlignArrayOfStructures: None}',
+               '--assume-filename=' + str(style.parent / 'compound_arguments.c')]
+    for a,b in ranges:
+        command += ['--offset=' + str(len(text[:a].encode('utf-8'))),
+                    '--length=' + str(len(text[a:b].encode('utf-8')))]
+    result = subprocess.run(command, input=text.encode('utf-8'), capture_output=True, check=True,
+                            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).stdout.decode('utf-8')
+    from refactor_source import tokens
+    if tokens(result) != tokens(text):
+        raise ValueError('Compound-argument formatter changed tokens/directives')
+    return result
+
+
 def format_sources(root,relative_paths):
     paths=sorted(set(path for path in relative_paths if path.lower().endswith(SOURCE_EXTENSIONS) and (root/path).is_file()))
     style=Path(__file__).resolve().parents[1]/'src/.clang-format'
@@ -633,8 +671,14 @@ def format_sources(root,relative_paths):
         if clean!=raw:path.write_bytes(clean)
     formatter=find_formatter();version=subprocess.check_output([str(formatter),'--version'],text=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).strip()
     subprocess.run([str(formatter),'-i','--style=file:'+str(style),'--',*[str((root/path).resolve()) for path in paths]],check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    compound_files=[]
+    for relative in paths:
+        path=root/relative;raw=path.read_bytes();text=raw.decode('utf-8')
+        formatted=format_compound_arguments(text,formatter,style)
+        if formatted!=text:
+            path.write_bytes(formatted.encode('utf-8'));compound_files.append(relative)
     rebound = rebind_formatted(root, bindings)
-    return dict(files=paths,trimmed_files=trimmed,record_table_files=table_files,record_table_count=table_count,formatter=version,style_sha256=sha(style.read_bytes()),bindings=rebound)
+    return dict(files=paths,trimmed_files=trimmed,record_table_files=table_files,record_table_count=table_count,compound_argument_files=compound_files,formatter=version,style_sha256=sha(style.read_bytes()),bindings=rebound)
 
 
 def rebuild(format_changed=True):

@@ -2,6 +2,8 @@
 
 Resolve paths from [XPORT_ROOT], not the consuming project. A missing PATH entry does not mean a dependency is absent. Use existing shared binaries; do not download/install another per-project distribution or change system PATH/authentication to compensate for discovery failure.
 
+[RenderDoc](../tools/renderdoc_host.py)
+
 ## STR to MP4
 
 FFmpeg: `[XPORT_ROOT]/tools/ffmpeg/ffmpeg.exe`.

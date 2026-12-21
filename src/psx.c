@@ -6032,6 +6032,12 @@ void psx_native_set_vblank_present(sint32 enabled)
     native_vblank_present = enabled != 0;
 }
 
+void psx_native_vblank_rebase(void)
+{
+    native_vblank_clock_started = 0u;
+    native_vblank_fraction = 0u;
+}
+
 void psx_native_poll_events(void)
 {
     bios_native_irq_dispatch();
@@ -6094,8 +6100,9 @@ static uint8 pad_actuator_lengths[2];
 static uint8 pad_alignment[2][6];
 static sint32 pad_active;
 static sint32 pad_vsync_pending;
-static sint32 pad_main_mode[2];
+static sint32 pad_main_mode[2] = {XPORT_PAD_DEFAULT_ANALOG, XPORT_PAD_DEFAULT_ANALOG};
 static uint8 pad_main_mode_lock[2];
+static uint8 pad_mode_chord[2];
 static uint8 pad_current_id[2];
 static uint32 native_pad_packet_owners[2];
 static uint32 native_pad_cleanup_callback;
@@ -6112,6 +6119,25 @@ static uint32 bios_legacy_pad_enabled;
 static sint32 pad_index(sint32 port)
 {
     return (port >> 4) & 1;
+}
+
+static uint32 pad_native_input(sint32 controller)
+{
+    const uint32 chord = PADstart | PADselect;
+    uint8 axes[4];
+    if (controller < 0 || controller >= 2)
+        return 0;
+    uint32 buttons = xport_input_read(controller);
+    if ((buttons & chord) == 0)
+        pad_mode_chord[controller] = 0;
+    else if (!pad_mode_chord[controller] && (buttons & chord) == chord && !native_pad_packet_owners[controller] && xport_input_analog(controller, axes))
+    {
+        pad_mode_chord[controller] = 1;
+        if (!pad_main_mode_lock[controller])
+            pad_main_mode[controller] = !pad_main_mode[controller];
+    }
+    /* consume the mode chord until both buttons have been released */
+    return pad_mode_chord[controller] && !native_pad_packet_owners[controller] ? buttons & ~chord : buttons;
 }
 
 void pad_publish(sint32 controller, sint32 connected, uint16 buttons)
@@ -6147,7 +6173,7 @@ void PadInit(sint32 mode)
 
 uint32 PadRead(sint32 controller)
 {
-    pad_buttons = xport_input_read(controller);
+    pad_buttons = pad_native_input(controller);
     return pad_buttons;
 }
 
@@ -6157,7 +6183,7 @@ void PadInitDirect(uint8 *pad1, uint8 *pad2)
     pad_packets[1] = pad2;
     memset(pad_alignment, 0xFF, sizeof(pad_alignment));
     memset(pad_current_id, 0, sizeof(pad_current_id));
-    pad_main_mode[0] = pad_main_mode[1] = 0;
+    pad_main_mode[0] = pad_main_mode[1] = XPORT_PAD_DEFAULT_ANALOG;
     memset(pad_main_mode_lock, 0, sizeof(pad_main_mode_lock));
     bios_pad_initialized = 1u;
     if (pad1)
@@ -6225,7 +6251,7 @@ static void native_pad_serial_send(uint32 port, uint8 command)
         case 1:
             if (command == 0x42u)
             {
-                serial->buttons = (uint16)~xport_input_read((sint32)port);
+                serial->buttons = (uint16)~pad_native_input((sint32)port);
                 serial->analog = (uint8)(xport_input_analog((sint32)port, serial->axes) && pad_main_mode[port]);
                 serial->received = serial->analog ? 0x73u : 0x41u;
                 serial->phase = 2u;
@@ -6382,7 +6408,7 @@ static void bios_native_pad_poll(void)
         {
             uint32 owner = native_pad_packet_owners[port];
             uint32 packet;
-            uint16 owner_buttons = (uint16)~xport_input_read((sint32)port);
+            uint16 owner_buttons = (uint16)~pad_native_input((sint32)port);
             pad_update_rumble(port);
             uint8 axes[4];
             sint32 analog = xport_input_analog((sint32)port, axes) && pad_main_mode[port];
@@ -14186,6 +14212,8 @@ static sint32 native_irq_spu_read(void *context, uint32 address, uint32 width, u
 {
     if (address >= 0x1F801070u && address < 0x1F801078u)
         return native_root_irq_read(context, address, width, value);
+    if (address == 0x1F8010F0u && width == 4u && value)
+        return native_bus_read(context, address, width, value);
     if (address == 0x1F8010F4u && width == 4u && value)
     {
         *value = native_bus_dma.interrupt;
@@ -14200,6 +14228,8 @@ static sint32 native_irq_spu_write(void *context, uint32 address, uint32 width, 
 {
     if (address >= 0x1F801070u && address < 0x1F801078u)
         return native_root_irq_write(context, address, width, value, byte_mask);
+    if (address == 0x1F8010F0u && width == 4u && byte_mask == 15u)
+        return native_bus_write(context, address, width, value, byte_mask);
     if (address == 0x1F8010F4u && width == 4u && byte_mask == 15u)
         return psx_dma_write_interrupt(&native_bus_dma, &native_root_irq, value);
     if (address >= 0x1F801C00u && address < 0x1F801E00u)

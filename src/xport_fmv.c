@@ -540,6 +540,8 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
     if (interrupted_buttons)
         *interrupted_buttons = 0;
     xport_fmv_discard_audio();
+    /* start this timing owner without the preceding game loop's elapsed time */
+    psx_native_vblank_rebase();
     if (presentation)
     {
         options = *presentation;

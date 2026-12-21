@@ -16,7 +16,7 @@ Keep one recoverable source/configuration baseline and original evidence; no per
 - representation: type/layout/storage/receiver/ABI changes; review affected producers/consumers, widths, aliases, lifetime and carried effects
 - behavior: numeric/control-flow/order changes; inspect complete relevant originals and follow the authorized original-bug repair contract below
 
-Review current C/C++, existing audits and indexed accesses first; follow [C-first review](REFACTOR_REFERENCE.md#c-first-review). Reopen MIPS only for a concrete semantic gap, contradiction or behavior change, not merely strict checking or pointer/storage migration. Mixed changes inherit the strongest applicable review; receiver/cast changes are not automatically editorial. Use qualified names when historical names are unknown. Unproved lifetime, aliases, bounds, pointer domains or effects block the affected family; independent work continues.
+Review current C/C++, existing audits and indexed accesses first; follow [C-first review](REFACTOR_REFERENCE.md#c-first-review). Reopen MIPS only for a concrete semantic gap, contradiction or behavior change, not merely strict checking or pointer/storage migration. Mixed changes inherit the strongest applicable review; receiver/cast changes are not automatically editorial. Qualify names when historical names are unknown. Unproved lifetime, aliases, bounds, pointer domains or effects block the affected family; independent work continues.
 
 ## Original bug repairs and registry
 
@@ -29,7 +29,7 @@ Work owner-first. Under `static-only`, dependent units may remain temporarily un
 1. Establish final owners/lifecycles and native interfaces from reviewed evidence
 2. Migrate one dependency-coherent family to its final typed owner with all readers/writers, callbacks, initialization/reset/release and meaningful names. Establish reachable index ranges from producers, not integer type capacity. Avoid interim byte arenas/mirrors; mark structural results unverified and continue
 3. Remove game address lookups, scalar DRAM adapters and dual mutable state. Restore required code-embedded data as named native const tables/resources; remove EXE/overlay loaders, range readers and seed images. Follow [executable independence](REFACTOR_REFERENCE.md#executable-and-overlay-independence)
-4. After final types/interfaces stabilize, perform one exhaustive editorial/module cleanup under the linked naming, numeric, C++ ownership and residual-access contracts
+4. Forbid names without verified functional meaning. Finish [naming/cleanup](REFACTORING_CONTRACTS.md#naming-and-structure), numeric and C++ ownership checks
 5. Finish selected x64 configurations/portability while preserving x86. Pointer-safe types and binary/native layout separation must already be correct during family migration
 6. Adapt existing fixtures once to stable interfaces, integrate, run the required final checks/scenarios and repair real failures. Preserve known limitations and actual user acceptance scopes
 
@@ -47,9 +47,11 @@ Use shared [refactor.py](../tools/refactor.py): `X refactor --cached` reads save
 
 Use `apply_edits` or `X refactor --edits-stdin` for [hash-bound mechanical transfers](REFACTOR_REFERENCE.md#mechanical-transfers). Model review owns semantics, ownership and lifetime; no equivalence credit or source snapshots.
 
-Use shared `X refactor cleanup` for [pattern-based cleanup and extension](REFACTOR_REFERENCE.md#pattern-workflow). Discover rules with `X refactor cleanup --list-rules`; reuse the project configuration with pinned compiler, source scope, target profiles and reviewed layout facts.
+### Cleanup gate
 
-Preview: `X refactor cleanup --config CONFIG.json --report status/refactoring/cleanup.json --rule NAME --limit 10`. Inspect the complete report, deferred cases and `manual_review`; `--limit` bounds console examples only. Add `--apply` after review; require profile agreement and a successful following parse to a fixed point. Use `--source src/module.c` for bounded diagnosis, then apply new rule families with repeated `--rule NAME` across all configured project sources. Reserve the complete registry pass for the stable editorial gate.
+Before final verification, run `X refactor cleanup` on project sources only after native interfaces stabilize and current fixed-scope counts show **F0 / R0 / P0 / S0**. Rounded 100% alone is insufficient. While any count remains, defer both preview and apply, including scoped runs. Continue migration without hiding accesses or changing scope.
+
+Follow [pattern workflow](REFACTOR_REFERENCE.md#pattern-workflow), [CLI/config](REFACTOR_REFERENCE.md#cleanup-cli-and-configuration) and [reports](REFACTOR_REFERENCE.md#cleanup-report-and-recovery). Inspect all proposals, deferred cases and `manual_review` before `--apply`. Require profile agreement and reparse to a fixed point.
 
 Extend the shared engine/registry with tested generic patterns, never function/variable-name exceptions or duplicate project rewriters. Test positive and unsafe near-matches, then a bounded project preview. Keep game facts in configuration; model review owns types, aliases, effects and unsupported dispatch. Follow BUILD_POLICY and batch binding/staging rules; supported-rule fixed points grant no original equivalence.
 

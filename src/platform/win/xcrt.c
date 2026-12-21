@@ -67,6 +67,39 @@ float fmaxf(float a, float b)
     return float_extremum(a, b, 1);
 }
 
+short _fdclass(float value)
+{
+    union
+    {
+        float value;
+        uint32_t bits;
+    } number = {value};
+
+    uint32_t magnitude = number.bits & UINT32_C(0x7fffffff);
+    if (magnitude >= UINT32_C(0x7f800000))
+        return magnitude == UINT32_C(0x7f800000) ? FP_INFINITE : FP_NAN;
+    if (magnitude < UINT32_C(0x00800000))
+        return magnitude == 0 ? FP_ZERO : FP_SUBNORMAL;
+    return FP_NORMAL;
+}
+
+float _hypotf(float x, float y)
+{
+    union
+    {
+        float value;
+        uint32_t bits;
+    } first = {x}, second = {y};
+
+    first.bits &= UINT32_C(0x7fffffff);
+    second.bits &= UINT32_C(0x7fffffff);
+    if (first.bits == UINT32_C(0x7f800000))
+        return first.value;
+    if (second.bits == UINT32_C(0x7f800000))
+        return second.value;
+    return (float)sqrt((double)x * x + (double)y * y);
+}
+
 double floor(double value)
 {
     union
@@ -161,10 +194,37 @@ double fmod(double value, double divisor)
     return numerator.value;
 }
 
+float remainderf(float value, float divisor)
+{
+    double period = divisor < 0 ? -(double)divisor : (double)divisor;
+    double remainder = fmod((double)value, 2.0 * period);
+    double half = 0.5 * period;
+    if (remainder > half)
+    {
+        remainder -= period;
+        if (remainder >= half)
+            remainder -= period;
+    }
+    else if (remainder < -half)
+    {
+        remainder += period;
+        if (remainder <= -half)
+            remainder += period;
+    }
+    if (remainder == 0)
+        return value * 0.0f;
+    return (float)remainder;
+}
+
 #ifdef AP_X64
 float floorf(float value)
 {
     return (float)floor(value);
+}
+
+float ceilf(float value)
+{
+    return (float)ceil(value);
 }
 #endif
 

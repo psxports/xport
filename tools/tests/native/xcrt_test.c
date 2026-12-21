@@ -49,9 +49,48 @@ static int test_jump(void)
 int xcrt_test_jump_regs(void);
 #else
 void _CIatan2(void);
+void _ftol2_sse(void);
+void _libm_sse2_atan_precise(void);
 void _libm_sse2_sin_precise(void);
 void _libm_sse2_cos_precise(void);
 void _libm_sse2_sqrt_precise(void);
+
+static int check_truncate_x86(double value, __int64 expected)
+{
+    unsigned short saved, control, after, before_status, after_status;
+    unsigned int mxcsr = _mm_getcsr();
+    __int64 result;
+    __asm { fnstcw saved }
+    for (unsigned int mode = 0; mode < 4; ++mode)
+    {
+        control = (unsigned short)((saved & ~0x0c00u) | (mode << 10));
+        __asm {
+            fldcw control
+            fnstsw before_status
+            fld value
+            call _ftol2_sse
+            mov DWORD PTR result, eax
+            mov DWORD PTR result[4], edx
+            fnstcw after
+            fnstsw after_status
+            fldcw saved
+        }
+        if (result != expected || after != control || ((before_status ^ after_status) & 0x3800) || _mm_getcsr() != mxcsr)
+            return 0;
+    }
+    return 1;
+}
+
+static double atan_x86(double value)
+{
+    double result;
+    __asm {
+        movsd xmm0, value
+        call _libm_sse2_atan_precise
+        movsd result, xmm0
+    }
+    return result;
+}
 
 static double sin_x86(double value)
 {
@@ -116,7 +155,47 @@ static int test_math(void)
     double (__cdecl *ref_fmod)(double, double) = (void *)GetProcAddress(crt, "fmod");
     double (__cdecl *own_floor)(double) = floor;
     double (__cdecl *own_fmod)(double, double) = fmod;
-    CHECK(crt && ref_sin && ref_cos && ref_atan2 && ref_sqrt && ref_floor && ref_fmod && ref_ceil, 50);
+    double (__cdecl *own_ldexp)(double, int) = ldexp;
+    double (__cdecl *ref_ldexp)(double, int) = (void *)GetProcAddress(crt, "ldexp");
+    short (__cdecl *ref_fdclass)(float) = (void *)GetProcAddress(crt, "_fdclass");
+    float (__cdecl *ref_hypotf)(float, float) = (void *)GetProcAddress(crt, "_hypotf");
+    float (__cdecl *ref_remainderf)(float, float) = (void *)GetProcAddress(crt, "remainderf");
+    float (__cdecl *own_remainderf)(float, float) = remainderf;
+#ifdef _M_X64
+    float (__cdecl *ref_atanf)(float) = (void *)GetProcAddress(crt, "atanf");
+    float (__cdecl *own_atanf)(float) = atanf;
+    CHECK(ref_atanf, 99);
+#endif
+    CHECK(ref_remainderf, 90);
+#ifdef _M_IX86
+    double (__cdecl *ref_atan)(double) = (void *)GetProcAddress(crt, "atan");
+    CHECK(ref_atan, 91);
+    CHECK(check_truncate_x86(0.0, 0) && check_truncate_x86(-0.0, 0) && check_truncate_x86(1.75, 1) && check_truncate_x86(-1.75, -1), 92);
+    CHECK(check_truncate_x86(2147483648.75, 2147483648LL) && check_truncate_x86(4294967295.75, 4294967295LL) && check_truncate_x86(-4294967295.75, -4294967295LL), 93);
+    CHECK(check_truncate_x86(9007199254740991.0, 9007199254740991LL) && check_truncate_x86(-9007199254740991.0, -9007199254740991LL), 94);
+#endif
+    CHECK(ref_fdclass && ref_hypotf, 84);
+    CHECK(crt && ref_sin && ref_cos && ref_atan2 && ref_sqrt && ref_floor && ref_fmod && ref_ceil && ref_ldexp, 50);
+    {
+        static const uint32_t edges[] = {0, 0x80000000, 1, 0x80000001, 0x007fffff, 0x00800000, 0x3f800000, 0xbf800000, 0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc00000};
+        for (int i = 0; i < (int)(sizeof(edges)/sizeof(edges[0])); ++i)
+            for (int j = 0; j < (int)(sizeof(edges)/sizeof(edges[0])); ++j)
+            {
+                union { uint32_t bits; float value; } a, b, actual, expected;
+                a.bits = edges[i]; b.bits = edges[j];
+                CHECK(_fdclass(a.value) == ref_fdclass(a.value), 88);
+#ifdef _M_X64
+                actual.value = own_atanf(a.value); expected.value = ref_atanf(a.value);
+                CHECK(actual.bits == expected.bits || (actual.value != actual.value && expected.value != expected.value), 100);
+#endif
+
+                actual.value = own_remainderf(a.value, b.value); expected.value = ref_remainderf(a.value, b.value);
+                CHECK(actual.bits == expected.bits || (actual.value != actual.value && expected.value != expected.value), 95);
+                actual.value = _hypotf(a.value, b.value); expected.value = ref_hypotf(a.value, b.value);
+                CHECK(actual.bits == expected.bits || (actual.value != actual.value && expected.value != expected.value)
+                      || (actual.bits > expected.bits ? actual.bits - expected.bits : expected.bits - actual.bits) <= 1, 89);
+            }
+    }
     {
         uint64_t state = UINT64_C(0x1b98765a45678901);
         static const uint64_t edges[] = {0, UINT64_C(0x8000000000000000), 1, UINT64_C(0x8000000000000001), UINT64_C(0x000fffffffffffff), UINT64_C(0x0010000000000000), UINT64_C(0x3ff8000000000000), UINT64_C(0xbff8000000000000), UINT64_C(0x7fefffffffffffff), UINT64_C(0x7ff0000000000000), UINT64_C(0x7ff8000000000000)};
@@ -127,6 +206,33 @@ static int test_math(void)
             x.bits = i < (int)(sizeof(edges)/sizeof(edges[0])) ? edges[i] : state;
             state = state * UINT64_C(6364136223846793005) + 1;
             y.bits = state;
+            {
+                union { uint32_t bits; float value; } a, b, result, reference;
+                a.bits = (uint32_t)x.bits; b.bits = (uint32_t)y.bits;
+                CHECK(_fdclass(a.value) == ref_fdclass(a.value), 85);
+#ifdef _M_X64
+                result.value = own_atanf(a.value); reference.value = ref_atanf(a.value);
+                CHECK(result.bits == reference.bits || (result.value != result.value && reference.value != reference.value), 101);
+#endif
+
+                result.value = own_remainderf(a.value, b.value); reference.value = ref_remainderf(a.value, b.value);
+                CHECK(result.bits == reference.bits || (result.value != result.value && reference.value != reference.value), 96);
+                result.value = _hypotf(a.value, b.value); reference.value = ref_hypotf(a.value, b.value);
+                CHECK(result.bits == reference.bits || (result.value != result.value && reference.value != reference.value)
+                      || (result.bits > reference.bits ? result.bits - reference.bits : reference.bits - result.bits) <= 1, 86);
+            }
+            {
+                static const int powers[] = {-2147483647-1, -2200, -1075, -1074, -1023, -1022, -150, -149, -1, 0, 1, 1023, 1024, 2200, 2147483647};
+                int power = (int)(state % 4401) - 2200;
+                actual.value = own_ldexp(x.value, power); expected.value = ref_ldexp(x.value, power);
+                CHECK(actual.bits == expected.bits || (actual.value != actual.value && expected.value != expected.value), 82);
+                if (i < (int)(sizeof(edges)/sizeof(edges[0])))
+                    for (int j = 0; j < (int)(sizeof(powers)/sizeof(powers[0])); ++j)
+                    {
+                        actual.value = own_ldexp(x.value, powers[j]); expected.value = ref_ldexp(x.value, powers[j]);
+                        CHECK(actual.bits == expected.bits || (actual.value != actual.value && expected.value != expected.value), 83);
+                    }
+            }
             actual.value = own_ceil(x.value); expected.value = ref_ceil(x.value);
             CHECK(actual.bits == expected.bits || (actual.value != actual.value && expected.value != expected.value), 81);
             actual.value = own_floor(x.value); expected.value = ref_floor(x.value);
@@ -141,6 +247,11 @@ static int test_math(void)
                 }
         }
     }
+    for (int numerator = -15; numerator <= 15; ++numerator)
+    {
+        float value = numerator * 0.5f;
+        CHECK(own_remainderf(value, 1.0f) == ref_remainderf(value, 1.0f) && own_remainderf(value, -1.0f) == ref_remainderf(value, -1.0f), 98);
+    }
     for (int i = -10000; i <= 10000; ++i)
     {
         double x = i * 0.123, delta;
@@ -151,6 +262,10 @@ static int test_math(void)
         CHECK(delta < 2e-12 && delta > -2e-12, 51);
         delta = cos(x) - ref_cos(x);
         CHECK(delta < 2e-12 && delta > -2e-12, 52);
+#ifdef _M_IX86
+        delta = atan_x86(x) - ref_atan(x);
+        CHECK(delta < 2e-15 && delta > -2e-15, 97);
+#endif
         delta = atan2(x, 3-x) - ref_atan2(x, 3-x);
         CHECK(delta < 2e-15 && delta > -2e-15, 53);
         CHECK(sqrt(x*x) == ref_sqrt(x*x), 54);
@@ -163,6 +278,7 @@ static int test_math(void)
         CHECK(delta < 3e-7 && delta > -3e-7, 57);
         CHECK(sqrtf(f*f) == (float)ref_sqrt(f*f), 58);
         CHECK(floorf(f) == (float)ref_floor(f), 62);
+        CHECK(ceilf(f) == (float)ref_ceil(f), 87);
 #endif
     }
     FreeLibrary(crt);

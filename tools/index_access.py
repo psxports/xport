@@ -115,24 +115,31 @@ def native_members(text, source):
 
 def native_field_query(db, fields, *, limit=40, symbols=(), reads=False, writes=False, dependencies=False):
     reports = []
+    root_rows = {}
+    incoming = db.execute('SELECT source,caller,line,callee FROM calls ORDER BY source,line,callee').fetchall() if dependencies else []
     for field in dict.fromkeys(fields):
         if not re.fullmatch(r'[A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*)*', field):
             raise ValueError('native fields require an identifier/member path without indexes')
-        parts = re.split(r'(\.|->)', field)
-        ancestors = [''.join(parts[:end]) for end in range(1, len(parts), 2)]
-        placeholders = ','.join('?' for _ in ancestors)
-        condition = 'n.field = ? OR substr(n.field,1,?) = ? OR substr(n.field,1,?) = ?'
-        params = [field, len(field) + 1, field + '.', len(field) + 2, field + '->']
-        if ancestors:
-            condition += f' OR n.field IN ({placeholders})'
-            params += ancestors
-        selected = db.execute(
-            'SELECT n.source,n.symbol,n.line,n.field,n.direction,n.body_sha256,f.sha256 '
-            'FROM native_members n JOIN files f ON f.source=n.source WHERE (' + condition + ') '
-            'ORDER BY n.source,n.line,n.field', params).fetchall()
+        canonical = field.replace('->', '.')
+        parts = canonical.split('.')
+        ancestors = {'.'.join(parts[:end]) for end in range(1, len(parts))}
+        root = parts[0]
+        # Both member operators sort before slash; longer identifier roots do not
+        if root not in root_rows:
+            root_rows[root] = db.execute(
+                'SELECT n.source,n.symbol,n.line,n.field,n.direction,n.body_sha256,f.sha256 '
+                'FROM native_members n JOIN files f ON f.source=n.source '
+                'WHERE n.field >= ? AND n.field < ? ORDER BY n.source,n.line,n.field',
+                (root, root + '/')).fetchall()
+        selected = root_rows[root]
         sites = []
         counts = Counter()
+        relations = Counter()
+        priority = {'exact': 0, 'descendant': 1, 'ancestor': 2}
         for source, symbol, line, matched, direction, body_hash, source_hash in selected:
+            normalized = matched.replace('->', '.')
+            if normalized != canonical and normalized not in ancestors and not normalized.startswith(canonical + '.'):
+                continue
             if symbols and symbol not in symbols:
                 continue
             if reads and direction not in ('read', 'read_write', 'address_candidate', 'indexed_candidate'):
@@ -140,20 +147,30 @@ def native_field_query(db, fields, *, limit=40, symbols=(), reads=False, writes=
             if writes and direction not in ('write', 'read_write', 'address_candidate', 'indexed_candidate'):
                 continue
             counts[direction] += 1
-            relation = 'exact' if matched == field else 'ancestor' if matched in ancestors else 'descendant'
+            relation = 'exact' if normalized == canonical else 'ancestor' if normalized in ancestors else 'descendant'
+            relations[relation] += 1
             sites.append({'source': source, 'symbol': symbol, 'line': line, 'field': matched,
                           'relation': relation, 'direction': direction,
                           'body_sha256': body_hash, 'source_sha256': source_hash})
-        report = {'field': field, 'site_count': len(sites), 'direction_counts': dict(counts), 'sites': sites[:limit]}
+        sites.sort(key=lambda row: (priority[row['relation']], row['source'], row['line'], row['field']))
+        report = {'field': field, 'canonical_field': canonical, 'site_count': len(sites),
+                  'direction_counts': dict(counts), 'relation_counts': dict(relations),
+                  'sites': sites[:limit], 'sites_truncated': len(sites) > limit}
         if dependencies:
-            owners = {site['symbol'] for site in sites}
+            owners = {}
+            for site in sites:
+                owners.setdefault(site['symbol'], priority[site['relation']])
             edges = [dict(zip(('source', 'caller', 'line', 'callee'), row))
-                     for row in db.execute('SELECT source,caller,line,callee FROM calls ORDER BY source,line,callee')
+                     for row in incoming
                      if row[3] in owners]
-            report.update(incoming_call_count=len(edges), incoming_calls=edges[:limit])
+            edges.sort(key=lambda row: (owners[row['callee']], row['source'], row['line'], row['callee']))
+            report.update(incoming_call_count=len(edges), incoming_calls=edges[:limit],
+                          incoming_calls_truncated=len(edges) > limit)
         reports.append(report)
     return {'native_fields': reports, 'tool_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             'limits': 'Lexical direct-member, root-assignment and possible address-loan candidates only. '
+                      'Dot and arrow queries share logical paths; source spellings are retained. '
+                      'Exact/descendant sites precede ancestor candidates; totals include all matches. '
                       'Ancestors/descendants are included; address/indexed candidates may read or write. '
                       'No type/alias, whole-object read, preprocessor, macro, indirect-call, reachability, '
                       'ordering or absence-of-writers proof. Incoming calls identify callers, not value propagation. '

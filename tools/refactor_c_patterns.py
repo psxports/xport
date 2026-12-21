@@ -5,6 +5,552 @@ from refactor_c_integer import walk, unwrap, integer
 
 
 class CleanupPatterns:
+    def cpp_records_present(self):
+        cache = self.__dict__
+        if '_cpp_record_presence' not in cache:
+            cache['_cpp_record_presence'] = 'CXXRecordDecl' in {n.get('kind') for n in self.nodes.values()}
+        return cache['_cpp_record_presence']
+
+    def forwarding_has_opaque_control(self, fn):
+        cache = self.__dict__.setdefault('_forwarding_opaque_control', {})
+        key = id(fn)
+        if key not in cache:
+            opaque = {'IndirectGotoStmt', 'CXXTryStmt', 'CXXThrowExpr', 'StmtExpr', 'SEHTryStmt', 'CoroutineBodyStmt'}
+            cache[key] = any(n.get('kind') in opaque for n, _ in walk(fn))
+        return cache[key]
+
+    def integer_spelling(self, fn, key, bits, signed):
+        cache = self.__dict__.setdefault('_integer_spelling_cache', {})
+        cache_key = (self.span(fn), key, bits, signed)
+        if cache_key in cache:
+            return cache[cache_key]
+        name = self.config.get('type_spellings', {}).get(key)
+        macros = set(self.config.get('cleanup_macro_names', []))
+        aliases = [n for n in self.tree.get('inner', []) if n.get('kind') == 'TypedefDecl'
+                   and n.get('name') == name and (not self.span(n) or self.span(n)[1] <= self.span(fn)[0])]
+        valid = (name and re.fullmatch(r'[A-Za-z_]\w*', name) and name not in macros and aliases
+                 and all((t := integer(n.get('type'))) and t.bits == bits and t.signed == signed for n in aliases))
+        cache[cache_key] = name if valid else None
+        return cache[cache_key]
+
+    def signed_halves(self, fn, nodes):
+        from refactor_c_cleanup import ref, canonical
+        root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
+        if (nodes is not root.get('inner') or not self.config.get('twos_complement')
+                or 'cleanup_macro_names' not in self.config or not self.c_syntax_identity_function(fn)):
+            return []
+        spelling = self.integer_spelling(fn, 'signed32', 32, True)
+        if not spelling:
+            return []
+        expected = self.type_name({'type': {'qualType': spelling}})
+
+        def typed(node, signed):
+            typ = integer(node.get('type'))
+            return typ and typ.bits == 32 and typ.signed == signed
+
+        def binary(node, opcode):
+            node = unwrap(node)
+            return node.get('inner', []) if node.get('kind') == 'BinaryOperator' and node.get('opcode') == opcode else []
+
+        def literal(node, value):
+            node = unwrap(node)
+            return node.get('kind') == 'IntegerLiteral' and int(node['value'], 0) == value
+
+        candidates = []
+        for expression, _ in walk(root):
+            pair = binary(expression, ',')
+            if len(pair) != 2 or not self.editable(expression) or self.type_name(expression) != expected:
+                continue
+            assignment = binary(pair[0], '=')
+            half = binary(pair[1], '>>')
+            if len(assignment) != 2 or len(half) != 2 or not literal(half[1], 1):
+                continue
+            identifier = ref(assignment[0])
+            declaration = self.nodes.get(identifier, {})
+            parents = self.parents.get(identifier, ())
+            if (not identifier or declaration.get('kind') != 'VarDecl' or declaration.get('init')
+                    or declaration.get('storageClass') or not typed(declaration, True)
+                    or self.type_name(declaration) != expected
+                    or len(parents) < 2 or parents[-2].get('kind') != 'CompoundStmt'
+                    or re.search(r'\b(?:volatile|_Atomic)\b', canonical(declaration))
+                    or self.escapes(identifier) or not self.declaration_edit(identifier)
+                    or not integer(unwrap(assignment[1]).get('type'))
+                    or any(ref(n) == identifier for n, _ in walk(assignment[1]))):
+                continue
+            addition = binary(half[0], '+')
+            if len(addition) != 2 or not typed(unwrap(half[0]), True):
+                continue
+            sign = None
+            for value, correction in (addition, addition[::-1]):
+                correction = unwrap(correction)
+                args = correction.get('inner', [])
+                if (ref(value) != identifier or correction.get('kind') != 'CStyleCastExpr'
+                        or not typed(correction, True) or len(args) != 1
+                        or correction.get('castKind') not in ('IntegralCast', 'NoOp')):
+                    continue
+                shift = binary(args[0], '>>')
+                if len(shift) != 2 or not typed(unwrap(args[0]), False) or not literal(shift[1], 31):
+                    continue
+                view = unwrap(shift[0])
+                if (view.get('kind') == 'CStyleCastExpr' and typed(view, False)
+                        and view.get('castKind') in ('IntegralCast', 'NoOp')
+                        and len(view.get('inner', [])) == 1 and ref(view['inner'][0]) == identifier):
+                    sign = correction
+                    break
+            span = self.span(expression)
+            if (sign is None or not span or not all(self.span(n) and span[0] <= self.span(n)[0]
+                    < self.span(n)[1] <= span[1] for n in self.refs[identifier])):
+                continue
+            edit = self.syntax_identity_edit(expression, f'(({spelling})({self.text(assignment[1])}) / 2)')
+            if edit:
+                candidates.append((span, identifier, edit))
+        selected = []
+        for candidate in sorted(candidates, key=lambda x: x[0][1] - x[0][0]):
+            if not any(candidate[0][0] < other[0][1] and other[0][0] < candidate[0][1] for other in selected):
+                selected.append(candidate)
+        removed = {identifier for _, identifier, _ in selected}
+        declarations = {tuple(edit[:2]): edit for identifier in removed
+                        if (edit := self.declaration_edit(identifier, removed))}
+        edits = [edit for _, _, edit in selected] + list(declarations.values())
+        return [self.group('signed_half', fn, sorted(edits),
+            'Signed32 capture plus logical sign bit then arithmetic shift1 equals signed division2 over the complete domain; preserve assignment conversion, exact result type/rank and one source evaluation')] if edits else []
+
+    def narrow_sign_extensions(self, fn, nodes):
+        from refactor_c_cleanup import ref, canonical
+        root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
+        if (nodes is not root.get('inner') or not self.config.get('twos_complement')
+                or 'cleanup_macro_names' not in self.config or not self.c_syntax_identity_function(fn)):
+            return []
+        def binary(node, opcode):
+            node = unwrap(node)
+            return node.get('inner', []) if node.get('kind') == 'BinaryOperator' and node.get('opcode') == opcode else []
+
+        def literal(node, value):
+            node = unwrap(node)
+            return node.get('kind') == 'IntegerLiteral' and int(node['value'], 0) == value
+
+        def captured(node, identifier):
+            node = unwrap(node)
+            if node.get('kind') == 'CStyleCastExpr':
+                typ = integer(node.get('type'))
+                args = node.get('inner', [])
+                if not typ or typ.bits != 32 or len(args) != 1 or node.get('castKind') not in ('IntegralCast', 'NoOp'):
+                    return False
+                node = unwrap(args[0])
+            return ref(node) == identifier
+
+        candidates = []
+        for expression, _ in walk(root):
+            pair = binary(expression, ',')
+            if len(pair) != 2 or not self.editable(expression):
+                continue
+            assignment = binary(pair[0], '=')
+            if len(assignment) != 2:
+                continue
+            identifier = ref(assignment[0])
+            declaration = self.nodes.get(identifier, {})
+            parents = self.parents.get(identifier, ())
+            typ = integer(declaration.get('type'))
+            source = unwrap(assignment[1])
+            source_type = integer(source.get('type'))
+            result_type = integer(pair[1].get('type'))
+            if (not identifier or declaration.get('kind') != 'VarDecl' or declaration.get('init')
+                    or declaration.get('storageClass') or not typ or typ.bits != 32 or typ.signed
+                    or len(parents) < 2 or parents[-2].get('kind') != 'CompoundStmt'
+                    or re.search(r'\b(?:volatile|_Atomic)\b', canonical(declaration))
+                    or self.escapes(identifier) or not self.declaration_edit(identifier)
+                    or not source_type or source_type.signed or source_type.bits not in (8, 16)
+                    or not result_type or result_type.bits != 32
+                    or any(ref(n) == identifier for n, _ in walk(assignment[1]))):
+                continue
+            bits = source_type.bits
+            narrow = self.integer_spelling(fn, 'signed' + str(bits), bits, True)
+            outer = self.integer_spelling(fn, 'signed32' if result_type.signed else 'unsigned32', 32, result_type.signed)
+            conditional = unwrap(pair[1])
+            if (not narrow or not outer or conditional.get('kind') != 'ConditionalOperator'
+                    or self.type_name(pair[1]) != self.type_name({'type': {'qualType': outer}})):
+                continue
+            parts = conditional.get('inner', [])
+            if len(parts) != 3:
+                continue
+            guard, positive, negative = parts
+            test = binary(guard, '<')
+            if not (len(test) == 2 and captured(test[0], identifier) and literal(test[1], 1 << (bits - 1))):
+                test = binary(guard, '&')
+                if len(test) != 2 or not any(captured(a, identifier) and literal(b, 1 << (bits - 1))
+                                             for a, b in (test, test[::-1])):
+                    continue
+                positive, negative = negative, positive
+            if not captured(positive, identifier):
+                continue
+            subtract = binary(negative, '-')
+            extend = binary(negative, '|')
+            valid = (len(subtract) == 2 and captured(subtract[0], identifier)
+                     and literal(subtract[1], 1 << bits))
+            valid |= (len(extend) == 2 and captured(extend[0], identifier)
+                      and literal(extend[1], 0xffffffff ^ ((1 << bits) - 1)))
+            span = self.span(expression)
+            if (not valid or not span or not all(self.span(n) and span[0] <= self.span(n)[0]
+                    < self.span(n)[1] <= span[1] for n in self.refs[identifier])):
+                continue
+            edit = self.syntax_identity_edit(expression, f'(({outer})({narrow})({self.text(assignment[1])}))')
+            if edit:
+                candidates.append((span, identifier, edit))
+        selected = []
+        for candidate in sorted(candidates, key=lambda x: x[0][1] - x[0][0]):
+            if not any(candidate[0][0] < other[0][1] and other[0][0] < candidate[0][1] for other in selected):
+                selected.append(candidate)
+        removed = {identifier for _, identifier, _ in selected}
+        declarations = {tuple(edit[:2]): edit for identifier in removed
+                        if (edit := self.declaration_edit(identifier, removed))}
+        edits = [edit for _, _, edit in selected] + list(declarations.values())
+        return [self.group('narrow_sign_extension', fn, sorted(edits),
+            'Unsigned8/16 producer into isolated unsigned32 capture; exact sign threshold and extension/subtraction; native narrow signed interpretation with same fixed32 observer and one source evaluation')] if edits else []
+
+    def isolated_word_captures(self, fn, nodes):
+        from refactor_c_cleanup import ref, canonical
+        root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
+        spelling = self.config.get('type_spellings', {}).get('unsigned32')
+        if (nodes is not root.get('inner') or not spelling or not self.config.get('twos_complement')
+                or not self.c_syntax_identity_function(fn)):
+            return []
+
+        def word(node):
+            typ = integer(node.get('type'))
+            return typ and typ.bits == 32
+
+        def count(node):
+            node = unwrap(node)
+            while node.get('kind') == 'CStyleCastExpr':
+                typ = integer(node.get('type'))
+                args = node.get('inner', [])
+                if (not typ or typ.signed and typ.bits < 6 or len(args) != 1
+                        or node.get('castKind') not in ('IntegralCast', 'NoOp')):
+                    return False
+                node = unwrap(args[0])
+            return node.get('kind') == 'IntegerLiteral' and 0 <= int(node['value'], 0) <= 31
+
+        def observer(node, identifier):
+            kind, args = node.get('kind'), node.get('inner', [])
+            if kind == 'ParenExpr' and len(args) == 1:
+                return observer(args[0], identifier)
+            if not word(node):
+                return False
+            if kind == 'DeclRefExpr':
+                return ref(node) == identifier
+            if kind in ('ImplicitCastExpr', 'CStyleCastExpr') and len(args) == 1:
+                return (node.get('castKind') in ('IntegralCast', 'NoOp', 'LValueToRValue')
+                        and observer(args[0], identifier))
+            if kind == 'UnaryOperator' and node.get('opcode') in ('+', '-', '~', '!') and len(args) == 1:
+                return observer(args[0], identifier)
+            return (kind == 'BinaryOperator' and node.get('opcode') == '>>' and len(args) == 2
+                    and observer(args[0], identifier) and count(args[1]))
+
+        candidates = []
+        for expression, _ in walk(root):
+            if expression.get('kind') != 'BinaryOperator' or expression.get('opcode') != ',':
+                continue
+            pair = expression.get('inner', [])
+            if len(pair) != 2 or not self.editable(expression):
+                continue
+            assignment = unwrap(pair[0])
+            args = assignment.get('inner', [])
+            if assignment.get('kind') != 'BinaryOperator' or assignment.get('opcode') != '=' or len(args) != 2:
+                continue
+            identifier = ref(args[0])
+            declaration = self.nodes.get(identifier, {})
+            parents = self.parents.get(identifier, ())
+            typ = integer(declaration.get('type'))
+            if (not identifier or declaration.get('kind') != 'VarDecl' or declaration.get('init')
+                    or declaration.get('storageClass') or not typ or typ.bits != 32 or typ.signed
+                    or len(parents) < 2 or parents[-2].get('kind') != 'CompoundStmt'
+                    or re.search(r'\b(?:volatile|_Atomic)\b', canonical(declaration))
+                    or self.escapes(identifier) or not self.declaration_edit(identifier)
+                    or not integer(args[1].get('type')) or any(ref(n) == identifier for n, _ in walk(args[1]))
+                    or not observer(pair[1], identifier)):
+                continue
+            uses = self.refs[identifier]
+            reads = [n for n, _ in walk(pair[1]) if n.get('kind') == 'DeclRefExpr' and ref(n) == identifier]
+            span, right = self.span(expression), self.span(pair[1])
+            leaf = self.span(reads[0]) if len(reads) == 1 else None
+            if (len(uses) != 2 or not span or not right or not leaf
+                    or not span[0] <= right[0] <= leaf[0] < leaf[1] <= right[1] <= span[1]
+                    or not all(self.span(n) and span[0] <= self.span(n)[0] < self.span(n)[1] <= span[1]
+                               for n in uses)):
+                continue
+            source = self.text(args[1])
+            replacement = (self.data[right[0]:leaf[0]].decode('utf-8') + f'(({spelling})({source}))'
+                           + self.data[leaf[1]:right[1]].decode('utf-8'))
+            candidates.append((span, identifier, '(' + replacement + ')'))
+        selected = []
+        for candidate in sorted(candidates, key=lambda x: x[0][1] - x[0][0]):
+            if not any(candidate[0][0] < other[0][1] and other[0][0] < candidate[0][1] for other in selected):
+                selected.append(candidate)
+        removed = {identifier for _, identifier, _ in selected}
+        declarations = {tuple(edit[:2]): edit for identifier in removed
+                        if (edit := self.declaration_edit(identifier, removed))}
+        edits = [[*span, replacement] for span, _, replacement in selected] + list(declarations.values())
+        return [self.group('isolated_word_capture', fn, sorted(edits),
+            'Isolated unsigned32 automatic capture with one read through fixed32 casts/unary observers/constant right shifts; preserve assignment conversion, observer type and one source evaluation; no other observer effects or memory reads')] if edits else []
+
+    def word_arithmetic_shifts(self, fn, nodes):
+        from refactor_c_cleanup import ref, canonical
+        root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
+        spelling = self.config.get('type_spellings', {})
+        if (nodes is not root.get('inner') or not self.config.get('twos_complement')
+                or not spelling.get('signed32') or not spelling.get('unsigned32')
+                or self._source_location_observer
+                or not self.c_syntax_identity_function(fn)):
+            return []
+
+        def fixed_integer(node):
+            value = unwrap(node)
+            typ = integer(value.get('type'))
+            if not typ or typ.bits > 64:
+                return None
+            kind = value.get('kind')
+            args = value.get('inner', [])
+            if kind == 'IntegerLiteral':
+                result = int(value['value'], 0)
+            elif kind == 'CStyleCastExpr' and value.get('castKind') in ('IntegralCast', 'NoOp') and len(args) == 1:
+                result = fixed_integer(args[0])
+            elif kind == 'UnaryOperator' and value.get('opcode') in ('!', '+', '-', '~') and len(args) == 1:
+                child = fixed_integer(args[0])
+                if child is None:
+                    return None
+                result = {'!': lambda: int(not child), '+': lambda: child,
+                          '-': lambda: -child, '~': lambda: ~child}[value['opcode']]()
+            elif kind == 'BinaryOperator' and value.get('opcode') in ('+', '-') and len(args) == 2:
+                left, right = map(fixed_integer, args)
+                if left is None or right is None:
+                    return None
+                result = left + right if value['opcode'] == '+' else left - right
+            else:
+                return None
+            if result is None:
+                return None
+            if kind in ('UnaryOperator', 'BinaryOperator') and typ.signed and not -(1 << (typ.bits - 1)) <= result < (1 << (typ.bits - 1)):
+                return None
+            result &= (1 << typ.bits) - 1
+            return result - (1 << typ.bits) if typ.signed and result & (1 << (typ.bits - 1)) else result
+
+        def binary(node, opcode):
+            node = unwrap(node)
+            return node.get('inner', []) if node.get('kind') == 'BinaryOperator' and node.get('opcode') == opcode else []
+
+        def unsigned_word(node):
+            typ = integer(node.get('type'))
+            return typ and typ.bits == 32 and not typ.signed
+
+        def expansion_count(conditional, identifier):
+            conditional = unwrap(conditional)
+            if conditional.get('kind') != 'ConditionalOperator' or len(conditional.get('inner', [])) != 3:
+                return None
+            guard, zero_value, expanded = conditional['inner']
+            if ref(zero_value) != identifier:
+                return None
+            terms = binary(expanded, '|')
+            if len(terms) != 2:
+                return None
+            for shifted, extended in (terms, terms[::-1]):
+                shift = binary(shifted, '>>')
+                if len(shift) != 2 or ref(shift[0]) != identifier or not unsigned_word(unwrap(shifted)):
+                    continue
+                count = fixed_integer(shift[1])
+                extension = unwrap(extended)
+                if (count is None or not 0 <= count <= 31 or fixed_integer(guard) != int(count == 0)
+                        or extension.get('kind') != 'ConditionalOperator' or len(extension.get('inner', [])) != 3):
+                    continue
+                negative, fill, clear = extension['inner']
+                test, high = binary(negative, '&'), binary(fill, '<<')
+                if len(test) != 2 or len(high) != 2 or fixed_integer(clear) != 0 or not unsigned_word(unwrap(fill)):
+                    continue
+                sign_bit = any(ref(a) == identifier and fixed_integer(b) == 0x80000000
+                               for a, b in (test, test[::-1]))
+                if sign_bit and fixed_integer(high[0]) == 0xffffffff and fixed_integer(high[1]) == 32 - count:
+                    return count
+            return None
+
+        candidates = []
+        for expression, _ in walk(root):
+            pair = binary(expression, ',')
+            if len(pair) != 2 or not self.editable(expression) or not unsigned_word(expression):
+                continue
+            assignment = binary(pair[0], '=')
+            if len(assignment) != 2:
+                continue
+            identifier = ref(assignment[0])
+            declaration = self.nodes.get(identifier, {})
+            declaration_parents = self.parents.get(identifier, ())
+            if (not identifier or declaration.get('kind') != 'VarDecl' or declaration.get('init')
+                    or declaration.get('storageClass') or not unsigned_word(declaration)
+                    or len(declaration_parents) < 2 or declaration_parents[-2].get('kind') != 'CompoundStmt'
+                    or re.search(r'\b(?:volatile|_Atomic)\b', canonical(declaration))
+                    or self.escapes(identifier) or not self.declaration_edit(identifier)):
+                continue
+            if not integer(assignment[1].get('type')) or any(ref(n) == identifier for n, _ in walk(assignment[1])):
+                continue
+            span = self.span(expression)
+            if not all(self.span(use) and span[0] <= self.span(use)[0] < self.span(use)[1] <= span[1]
+                       for use in self.refs[identifier]):
+                continue
+            matched = expansion_count(pair[1], identifier)
+            if matched is None:
+                continue
+            source = self.text(assignment[1])
+            unsigned, signed = spelling['unsigned32'], spelling['signed32']
+            source_type = integer(unwrap(assignment[1]).get('type'))
+            word_source = source if source_type and source_type.bits <= 32 else f'({unsigned})({source})'
+            replacement = (f'({unsigned})({source})' if matched == 0 else
+                           f'({unsigned})(({signed})({word_source}) >> {matched})')
+            candidates.append((span, identifier, replacement))
+        for expression, parents in walk(root):
+            if (expression.get('kind') != 'ConditionalOperator' or not unsigned_word(expression)
+                    or not self.editable(expression)
+                    or any(p.get('kind') == 'BinaryOperator' and p.get('opcode') == ',' for p in parents)):
+                continue
+            zero_value = expression['inner'][1]
+            identifier = ref(zero_value)
+            declaration = self.nodes.get(identifier, {})
+            if (not identifier or declaration.get('kind') not in ('VarDecl', 'ParmVarDecl')
+                    or not unsigned_word(declaration) or not self.pure(zero_value)):
+                continue
+            matched = expansion_count(expression, identifier)
+            if matched is None:
+                continue
+            source = self.text(zero_value)
+            unsigned, signed = spelling['unsigned32'], spelling['signed32']
+            replacement = (f'({unsigned})({source})' if matched == 0 else
+                           f'({unsigned})(({signed})({source}) >> {matched})')
+            candidates.append((self.span(expression), None, replacement))
+        selected = []
+        for candidate in sorted(candidates, key=lambda x: x[0][1] - x[0][0]):
+            if not any(candidate[0][0] < other[0][1] and other[0][0] < candidate[0][1] for other in selected):
+                selected.append(candidate)
+        removed = {identifier for _, identifier, _ in selected if identifier is not None}
+        declarations = {tuple(edit[:2]): edit for identifier in removed
+                        if (edit := self.declaration_edit(identifier, removed))}
+        edits = [[*span, replacement] for span, _, replacement in selected] + list(declarations.values())
+        return [self.group('word_arithmetic_shift', fn, sorted(edits),
+            'Exact unsigned32 sign-fill shift with constant0..31; preserve word conversion and observer type on pinned two-complement targets; retire only isolated automatic captures with one source evaluation, or reuse a pure nonvolatile unsigned32 variable without removing its other uses')] if edits else []
+
+    def partitioned_cast_group(self, rule, fn, edits, proof, observations):
+        group = self.group(rule, fn, edits, proof)
+        if not self.c_syntax_identity_function(fn):
+            return group
+        units = []
+        for span, changes in sorted(observations, key=lambda item: item[0] or (-1, -1)):
+            if not span or any(not span[0] <= a < b <= span[1] for a, b, _ in changes):
+                return group
+            if units and span[0] < units[-1]['observer_scope'][1]:
+                units[-1]['observer_scope'][1] = max(units[-1]['observer_scope'][1], span[1])
+                units[-1]['edits'].extend(changes)
+            else:
+                units.append({'observer_scope': list(span), 'edits': list(changes)})
+        for unit in units:
+            unit['edits'] = [list(edit) for edit in sorted(set(map(tuple, unit['edits'])))]
+        if sorted(tuple(edit) for unit in units for edit in unit['edits']) == sorted(map(tuple, edits)):
+            group['consensus_units'] = units
+        return group
+
+    def contextual_integer_casts(self, fn, nodes):
+        from refactor_c_cleanup import canonical
+        root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
+        if nodes is not root.get('inner') or not self.c_syntax_identity_function(fn):
+            return []
+        edits, observations = [], []
+        for node, parents in walk(fn):
+            if node.get('kind') != 'CStyleCastExpr' or node.get('castKind') not in ('IntegralCast', 'NoOp'):
+                continue
+            child = node.get('inner', [{}])[0]
+            target, source = integer(node.get('type')), integer(child.get('type'))
+            if not target or not source or target.bits != 32 or source.bits != 32:
+                continue
+            child_value = unwrap(child)
+            bitfield = self.nodes.get(child_value.get('referencedMemberDecl'), {}).get('isBitfield')
+            allowed = target == source and not bitfield
+            outer = node
+            context = None
+            for parent in reversed(parents):
+                if parent.get('kind') == 'ParenExpr':
+                    outer = parent
+                    continue
+                context = parent
+                break
+            if not allowed and context:
+                kind = context.get('kind')
+                args = context.get('inner', [])
+                truth = (kind == 'UnaryOperator' and context.get('opcode') == '!'
+                         or kind == 'BinaryOperator' and context.get('opcode') in ('&&', '||')
+                         or kind in ('IfStmt', 'WhileStmt', 'ConditionalOperator') and args and args[0] is outer
+                         or kind == 'DoStmt' and args and args[-1] is outer
+                         or kind == 'ForStmt' and len(args) > 2 and args[2] is outer)
+                if truth:
+                    # Fixed32 conversion preserves zero; signed targets need the recorded representation
+                    allowed = not bitfield and (not target.signed or self.config.get('twos_complement') is True)
+                elif kind == 'VarDecl' and context.get('init') and context.get('inner', [])[-1] is outer:
+                    allowed = integer(context.get('type')) == target
+                elif kind == 'BinaryOperator':
+                    args = context.get('inner', [])
+                    if len(args) == 2 and args[1] is outer and context.get('opcode') == '=':
+                        allowed = integer(args[0].get('type')) == target
+                    elif len(args) == 2 and context.get('opcode') in ('+', '-', '*', '/', '%', '&', '|', '^', '==', '!=', '<', '>', '<=', '>='):
+                        other = args[1] if args[0] is outer else args[0] if args[1] is outer else None
+                        # The peer operand forces the identical usual arithmetic conversion
+                        peer = unwrap(other) if other is not None else {}
+                        peer_bitfield = self.nodes.get(peer.get('referencedMemberDecl'), {}).get('isBitfield')
+                        peer_type = {k: re.sub(r'\bvolatile\b', '', v) for k,v in peer.get('type', {}).items()
+                                     if k in ('qualType', 'desugaredQualType')}
+                        # A peer must keep its unsigned domain after other cast deletions in this group
+                        unstable_peer = False
+                        for item, _ in walk(peer):
+                            if item.get('kind') != 'CStyleCastExpr' or item.get('castKind') not in ('IntegralCast', 'NoOp'):
+                                continue
+                            inner_type = integer(item.get('inner', [{}])[0].get('type'))
+                            cast_type = integer(item.get('type'))
+                            if inner_type and cast_type and inner_type.bits == cast_type.bits == 32 and inner_type.signed != cast_type.signed:
+                                unstable_peer = True
+                                break
+                        allowed = integer(peer_type) == target and not target.signed and not peer_bitfield and not unstable_peer
+                        if context.get('opcode') in ('==', '!=', '<', '>', '<=', '>=') and source.signed != target.signed:
+                            # Keep explicit sign boundaries required by warning-clean native profiles
+                            allowed = False
+            if not allowed:
+                continue
+            span, inside = self.span(node), self.span(child)
+            if not span or not inside or not span[0] <= inside[0] < inside[1] <= span[1]:
+                continue
+            for a,b in ((span[0],inside[0]),(inside[1],span[1])):
+                if a == b:
+                    continue
+                text = self.data[a:b].decode('utf-8')
+                from refactor_source import TOKEN
+                if any(t.lastgroup == 'comment' or t.group() == '#' for t in TOKEN.finditer(text)):
+                    break
+            else:
+                changes = []
+                for a,b in ((span[0],inside[0]),(inside[1],span[1])):
+                    if a < b:
+                        changes.append([a,b,'\n' * self.data[a:b].count(b'\n')])
+                edits.extend(changes)
+                observations.append((self.span(self.literal_observer(node, conditionals=True)), changes))
+        if not edits:
+            return []
+        edits = sorted({tuple(e) for e in edits})
+        if any(a[1] > b[0] for a,b in zip(edits,edits[1:])):
+            return []
+        return [self.partitioned_cast_group('contextual_integer_casts', fn, [list(e) for e in edits],
+            'Fixed32 conversion supplied by its declaration/assignment/arithmetic context or zero-preserving truth observer; signed truth targets require recorded twos complement; unchanged grouping, evaluation and volatile reads; no signed-overflow assumption', observations)]
+
+    def value_flow(self, fn):
+        from refactor_c_flow import ValueFlow
+        if not hasattr(self, '_value_flows'):
+            self._value_flows = {}
+        key = id(fn)
+        if key not in self._value_flows:
+            self._value_flows[key] = (fn, ValueFlow(fn))
+        return self._value_flows[key][1]
+
     def return_signedness_review(self, fn, statements):
         # signature changes require the complete caller and function-pointer closure
         return []
@@ -90,7 +636,12 @@ class CleanupPatterns:
                 elif t.group()==')':depth-=1
                 if depth==0:return [a,a+t.end(),'']
             return None
-        edits=[]
+        edits=[];removed=set()
+        def compared_pointer(node):
+            node=unwrap(node)
+            while node.get('kind')=='CStyleCastExpr' and node.get('id') in removed:
+                node=unwrap(node['inner'][0])
+            return pointer(node)
         for cast,parents in walk(root):
             if cast.get('kind')!='CStyleCastExpr':continue
             target=pointer(cast);source=pointer(cast['inner'][0]);edit=prefix(cast)
@@ -100,9 +651,9 @@ class CleanupPatterns:
                 selected=context.pop()
             parent=context[-1]if context else {};kind=parent.get('kind');sink=None;argument=False
             if kind=='BinaryOperator'and parent.get('opcode')in('==','!='):
-                parts=parent['inner'];other=parts[1]if parts[0].get('id')==selected.get('id')else parts[0];other_type=pointer(unwrap(other))
+                parts=parent['inner'];other=parts[1]if parts[0].get('id')==selected.get('id')else parts[0];other_type=compared_pointer(other)
                 if other_type and target[0]in(source[0],other_type[0],'void')and (source[0]==other_type[0]or 'void'in(source[0],other_type[0])):
-                    edits.append(edit)
+                    edits.append(edit);removed.add(cast['id'])
                 continue
             if cpp:continue
             if kind=='CallExpr':
@@ -168,11 +719,11 @@ class CleanupPatterns:
     def loop_braces(self, fn, nodes):
         from pathlib import Path
         from refactor_source import TOKEN
+        root = next((n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt'), None)
+        if root is None or nodes is not root.get('inner'):
+            return []
         text = self.text(fn)
         if text is None or any(t.group() in ('__LINE__', '__COUNTER__') for t in TOKEN.finditer(text)):
-            return []
-        root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
-        if nodes is not root.get('inner'):
             return []
         walked = list(walk(fn))
         def envelope(node):
@@ -252,14 +803,47 @@ class CleanupPatterns:
         return self._numeric
 
     def local_signedness(self, fn, nodes):
+        from refactor_c_cleanup import ref
         root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
         if nodes is not root.get('inner'):
             return []
         if not hasattr(self, '_local_sign_groups'):
             self._local_sign_groups = self.numeric_engine().type_groups()
-        return [self.group('local_signedness', fn, group['edits'],
+        groups = []
+        flags = self.config.get('arguments', []) + [flag for profile in self.config.get('configurations', {}).values() for flag in profile]
+        batch_c = (self.source.suffix == '.c' and not any('c++' in flag or flag == '/TP' for flag in flags)
+                   and not self.cpp_records_present())
+        declaration_sites = {node['id']: node['loc']['offset'] for node, _ in walk(fn)
+                             if node.get('kind') == 'VarDecl'
+                             and type(node.get('loc', {}).get('offset')) is int}
+        for proposal in self._local_sign_groups:
+            if proposal['function'] != fn['name']:
+                continue
+            group = self.group('local_signedness', fn, proposal['edits'],
                     'Reuse same-width word-view proof; direct signed observers or signed producers with explicit unsigned ring-domain restoration; zero guards preserve bit identity; reject other observers and escaped addresses')
-                for group in self._local_sign_groups if group['function'] == fn['name']]
+            if batch_c:
+                writes = set(proposal.get('declaration_sites', ()))
+                identifiers = {identifier for identifier, site in declaration_sites.items() if site in writes}
+                if writes and len(identifiers) == len(writes):
+                    regions = []
+                    for identifier in identifiers:
+                        regions.append(self.nodes[identifier])
+                        for reference in self.refs[identifier]:
+                            region = reference
+                            for parent in reversed(self.parents.get(reference['id'], ())):
+                                kind = parent.get('kind')
+                                if kind in ('CompoundStmt', 'IfStmt', 'ForStmt', 'WhileStmt', 'DoStmt', 'SwitchStmt'):
+                                    break
+                                region = parent
+                                if kind in ('DeclStmt', 'ReturnStmt'):
+                                    break
+                            regions.append(region)
+                    dependencies = {declaration_sites[ref(node)] for region in regions
+                                    for node, _ in walk(region) if ref(node) in declaration_sites}
+                    group['signedness_batch'] = {'writes': sorted(writes),
+                                                'dependencies': sorted(dependencies - writes)}
+            groups.append(group)
+        return groups
 
     def narrow_store_reuse(self, fn, nodes):
         from refactor_c_cleanup import assignment, ref, canonical
@@ -316,6 +900,25 @@ class CleanupPatterns:
     def unsigned_promotion_casts(self, fn, nodes):
         return self.numeric_casts(fn, nodes, promotion_only=True)
 
+    def mixed_integer_comparisons(self, observer, engine, removed=frozenset(), affected=None):
+        from refactor_c_integer import COMPARE,promote
+        result=set()
+        constant_nodes={'IntegerLiteral','CharacterLiteral','UnaryOperator','BinaryOperator','ParenExpr',
+                        'ImplicitCastExpr','CStyleCastExpr','ConstantExpr','UnaryExprOrTypeTraitExpr'}
+        def signed_constant(child,value):
+            if not (promote(value.typ).signed and value.bounds[0]==value.bounds[1]and 0<=value.bounds[0]<=2147483647):return False
+            return all(n.get('kind')in constant_nodes or n.get('kind')=='DeclRefExpr'
+                       and n.get('referencedDecl',{}).get('kind')=='EnumConstantDecl' for n,_ in walk(child))
+        for node,_ in walk(observer):
+            if (node.get('kind')!='BinaryOperator' or node.get('opcode')not in COMPARE
+                    or affected is not None and node.get('id')not in affected):continue
+            values=[engine.value(unwrap(child),removed)for child in node['inner']]
+            if any(value is None for value in values):return None
+            left,right=[promote(value.typ)for value in values]
+            constant=any(signed_constant(child,value) for child,value in zip(node['inner'],values))
+            if left.signed!=right.signed and not constant:result.add(node['id'])
+        return result
+
     def promotion_casts(self, fn, nodes):
         return self.numeric_casts(fn, nodes, promotion_only='same_sign')
 
@@ -324,17 +927,10 @@ class CleanupPatterns:
         if nodes is not root.get('inner'):
             return []
         from refactor_c_integer import convert,bit_normal,in_bounds,usual,promote,COMPARE
-        engine=self.numeric_engine(); selected=[];occupied=[];removed=frozenset()
-        def mixed_comparisons(observer, removed):
-            result=set()
-            for node,_ in walk(observer):
-                if node.get('kind')!='BinaryOperator' or node.get('opcode')not in COMPARE:continue
-                values=[engine.value(unwrap(child),removed)for child in node['inner']]
-                if any(value is None for value in values):return None
-                left,right=[promote(value.typ)for value in values]
-                constant=any(value.bounds[0]==value.bounds[1]and 0<=value.bounds[0]<=2147483647 for value in values)
-                if left.signed!=right.signed and not constant:result.add(node['id'])
-            return result
+        engine=self.numeric_engine(); selected=[];occupied=[];removed=frozenset();observations=[]
+        def select(edit, cast):
+            selected.append(list(edit));occupied.append(self.span(cast))
+            observations.append((self.span(self.literal_observer(cast, conditionals=True)), [list(edit)]))
         for cast,_ in walk(fn):
             if cast.get('kind')!='CStyleCastExpr' or not self.editable(cast):continue
             source=integer(cast['inner'][0].get('type'));destination=integer(cast.get('type'))
@@ -352,18 +948,18 @@ class CleanupPatterns:
                     and (operand.get('kind') == 'BinaryOperator' and operand.get('opcode') != ','
                          or operand.get('kind') == 'UnaryOperator' and operand.get('opcode') in ('+', '-', '~', '!')
                          or operand.get('kind') == 'CallExpr')):
-                selected.append(list(edit));occupied.append((a,b));continue
+                select(edit, cast);continue
             parent,index_expression=engine.context(cast)
             if (source.bits < destination.bits and promote(source) == destination
                     and parent and parent.get('kind') in ('BinaryOperator','UnaryOperator')
                     and parent.get('opcode') in ('+', '-', '*', '/', '%', '<<', '>>', '&', '|', '^', '~', '!', '==', '!=', '<', '>', '<=', '>=')
                     and self.arithmetic_pure(cast['inner'][0])):
                 # the built-in operator already applies this exact integer promotion
-                selected.append(list(edit));occupied.append((a,b));continue
+                select(edit, cast);continue
             if (parent and parent.get('kind')=='ArraySubscriptExpr'
                     and parent['inner'][1].get('id')==index_expression.get('id')
                     and in_bounds(source.bounds,destination) and self.arithmetic_pure(cast['inner'][0])):
-                selected.append(list(edit));occupied.append((a,b));continue
+                select(edit, cast);continue
             observer=self.literal_observer(cast);parent,_=engine.context(observer)
             if not parent or parent.get('kind') in ('UnaryExprOrTypeTraitExpr','GenericSelectionExpr','ChooseExpr','TypeTraitExpr'):continue
             target=self.fixed_argument_type(observer) if parent.get('kind')=='CallExpr' else engine.sink_type(observer)
@@ -374,16 +970,16 @@ class CleanupPatterns:
             if target is None:continue
             proposed=removed|{cast['id']};before=engine.value(observer,removed);after=engine.value(observer,proposed)
             if not before or not after or self.numeric_domains(observer,removed)!=self.numeric_domains(observer,proposed):continue
-            old_mixed,new_mixed=mixed_comparisons(observer,removed),mixed_comparisons(observer,proposed)
+            old_mixed,new_mixed=self.mixed_integer_comparisons(observer,engine,removed),self.mixed_integer_comparisons(observer,engine,proposed)
             if old_mixed is None or new_mixed is None or not new_mixed<=old_mixed:continue
             if compound and usual(target,before.typ)!=usual(target,after.typ):continue
             if after.bounds[0]==after.bounds[1] and not in_bounds(after.bounds,target):continue
             old,new=convert(before,target,engine.twos),convert(after,target,engine.twos)
             if old.safe and new.safe and bit_normal(old.term,target.bits)==bit_normal(new.term,target.bits):
-                selected.append(edit);occupied.append((a,b));removed=proposed
+                select(edit, cast);removed=proposed
         rule = 'promotion_cast' if promotion_only == 'same_sign' else 'unsigned_promotion_cast' if promotion_only else 'numeric_casts'
-        return [self.group(rule, fn, selected,
-            'Existing integer-engine conversion proofs; disjoint observer scopes; unsigned anchors retained')] if selected else []
+        return [self.partitioned_cast_group(rule, fn, selected,
+            'Existing integer-engine conversion proofs; disjoint observer scopes; unsigned anchors retained', observations)] if selected else []
 
     def literal_observer(self, literal, integer_boundary=False, conditionals=False):
         root = literal
@@ -478,7 +1074,8 @@ class CleanupPatterns:
                         or kind == 'BinaryOperator' and parent.get('opcode') not in ('=',',')):
                     if self.span(parent):observer = parent
                 else:break
-            key = self.span(observer)
+            # An intact macro tail can hide the observer extent; keep its proved edit function-atomic
+            key = self.span(observer) or self.span(fn)
             batches.setdefault(key, []).append([*self.span(literal), token[:-1]])
         def conversion_boundary(literal):
             # prove the first unchanged conversion without evaluating unrelated operands
@@ -585,6 +1182,14 @@ class CleanupPatterns:
                     continue
                 if after_type == U32:
                     append(literal, self.literal_observer(literal, integer_boundary=True), token);continue
+                warning_observer=self.literal_observer(literal,integer_boundary=True,conditionals=True)
+                affected={p['id']for p in self.parents[literal['id']]if p.get('kind')=='BinaryOperator'and p.get('opcode')in COMPARE}
+                old_mixed=self.mixed_integer_comparisons(warning_observer,engine,affected=affected)
+                old=literal['type'];literal['type']={'qualType':'int'}
+                try:new_mixed=self.mixed_integer_comparisons(warning_observer,engine,affected=affected)
+                finally:literal['type']=old
+                if old_mixed is None or new_mixed is None or not new_mixed<=old_mixed:
+                    deferred(literal,'comparison_sign_warning_not_proved');continue
                 boundary = conversion_boundary(literal)
                 if boundary is not None:
                     old = literal['type']; literal['type'] = {'qualType':'int'}
@@ -853,13 +1458,18 @@ class CleanupPatterns:
             binary=node.get('kind')=='BinaryOperator' and node.get('opcode')=='-'
             unary=node.get('kind')=='UnaryOperator' and node.get('opcode')=='-'
             if not (binary or unary) or not self.editable(node):continue
+            if unary and not self.c_syntax_identity_function(fn):continue
+            if unary and any(re.search(r'\b(?:volatile|_Atomic)\b', n.get('type', {}).get('qualType', '')) for n, _ in walk(node)):continue
             if binary and constant(node['inner'][0])!=0:continue
             operand=unwrap(node['inner'][1 if binary else 0]);typ=integer(operand.get('type'))
             result=integer(node.get('type'))
             if not typ or result!=promote(typ):continue
             if binary and not result.signed or unary and result.signed:continue
             if not self.arithmetic_pure(node):
-                if binary or not self.forwarding_expression(node,effects=True):continue
+                if binary:continue
+                # Both unsigned forms evaluate the unchanged operand exactly once
+                if (not self.forwarding_expression(node,effects=True)
+                        and (not self.c_syntax_identity_function(fn) or self.forwarding_has_opaque_control(fn))):continue
             span = self.span(node)
             if (any(a < span[1] and span[0] < b for a,b in occupied)
                     or any(t.lastgroup == 'comment' for t in TOKEN.finditer(self.text(node)))):continue
@@ -988,7 +1598,7 @@ class CleanupPatterns:
         root = next(n for n in fn.get('inner',[]) if n.get('kind') == 'CompoundStmt')
         if nodes is not root.get('inner') or not self.config.get('cleanup_layout',{}).get('standard_memcpy'):
             return []
-        if any(n.get('kind') == 'CXXRecordDecl' for n in self.nodes.values()):
+        if self.cpp_records_present():
             return []
         edits=[]
         for call, parents in walk(fn):
@@ -1042,6 +1652,112 @@ class CleanupPatterns:
             bodies = children[:1]
         return kind in ('IfStmt', 'ForStmt', 'WhileStmt', 'DoStmt') and any(n.get('id') == node.get('id') for n in bodies)
 
+    def identical_assignment_arms(self, fn, nodes):
+        from refactor_c_cleanup import canonical
+        from refactor_source import tokens
+        root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
+        if nodes is not root.get('inner') or not self.c_syntax_identity_function(fn):
+            return []
+        opaque = {'StmtExpr', 'GenericSelectionExpr', 'ChooseExpr', 'TypeTraitExpr',
+                  'UnaryExprOrTypeTraitExpr', 'CompoundLiteralExpr', 'StringLiteral', 'PredefinedExpr'}
+
+        def pure_condition(node):
+            if not self.editable(node) or re.search(r'\b(?:volatile|_Atomic|float|double|_Complex)\b', canonical(node)):
+                return False
+            if self.pure(node):
+                return True
+            if node.get('kind') in ('ParenExpr', 'ImplicitCastExpr'):
+                return all(pure_condition(n) for n in node.get('inner', []))
+            if (node.get('kind') == 'BinaryOperator'
+                    and node.get('opcode') in ('==', '!=', '<', '>', '<=', '>=', '&&', '||')):
+                return all(pure_condition(n) for n in node.get('inner', []))
+            return (node.get('kind') == 'UnaryOperator' and node.get('opcode') == '!'
+                    and all(pure_condition(n) for n in node.get('inner', [])))
+
+        def fingerprint(node):
+            if node.get('kind') == 'ParenExpr' and len(node.get('inner', [])) == 1:
+                return fingerprint(node['inner'][0])
+            return (node.get('kind'), canonical(node), node.get('valueCategory'),
+                    node.get('opcode'), node.get('castKind'), node.get('value'),
+                    node.get('isArrow'), node.get('isPostfix'),
+                    node.get('referencedDecl', {}).get('id'), node.get('referencedMemberDecl'),
+                    tuple(fingerprint(n) for n in node.get('inner', [])))
+
+        edits = []
+        for node, parents in walk(root):
+            if node.get('kind') != 'ConditionalOperator' or not self.editable(node):
+                continue
+            if any(p.get('kind') in opaque for p in parents):
+                continue
+            outer = node
+            for parent in reversed(parents):
+                if parent.get('kind') != 'ParenExpr':
+                    break
+                outer = parent
+            ancestors = self.parents.get(outer.get('id'), ())
+            if (not ancestors or ancestors[-1].get('kind') not in (
+                    'CompoundStmt', 'CaseStmt', 'DefaultStmt', 'LabelStmt',
+                    'IfStmt', 'ForStmt', 'WhileStmt', 'DoStmt')
+                    or not self.discard_context(outer, ancestors[-1])):
+                continue
+            children = node.get('inner', [])
+            if len(children) != 3 or not pure_condition(children[0]):
+                continue
+            arms = [unwrap(n) for n in children[1:]]
+            if any(not (n.get('kind') == 'BinaryOperator' and n.get('opcode') == '='
+                        or n.get('kind') == 'CompoundAssignOperator') for n in arms):
+                continue
+            if any(n.get('kind') in opaque
+                   or re.search(r'\b(?:volatile|_Atomic|float|double|_Complex)\b', canonical(n))
+                   for arm in arms for n, _ in walk(arm)):
+                continue
+            spellings = [[t for t in tokens(self.text(arm))[0] if t not in ('(', ')')] for arm in arms]
+            if fingerprint(arms[0]) != fingerprint(arms[1]) or spellings[0] != spellings[1]:
+                continue
+            edit = self.syntax_identity_edit(node, self.text(arms[0]))
+            if edit and not any(edit[0] < b and a < edit[1] for a, b, _ in edits):
+                edits.append(edit)
+        return [self.group('identical_assignment_arms', fn, edits,
+            'Discarded C statement/control body/for slot with pure nonvolatile comparison/truth condition; identical assignment AST/declarations/tokens; retain one assignment and its calls; opaque/value-observed/macro/C++ cases rejected')] if edits else []
+
+    def discard_assignment_parentheses(self, fn, nodes):
+        from refactor_source import tokens
+        root=next(n for n in fn.get('inner',[]) if n.get('kind')=='CompoundStmt')
+        if nodes is not root.get('inner') or not self.c_syntax_identity_function(fn):return []
+        # Column observers can follow a changed statement on the same line
+        if self._source_location_observer:return []
+        spelling=self.data[slice(*self.span(fn))]
+        if any(marker in spelling for marker in (b'\\\n',b'\\\r\n',b'??/')):return []
+        edits=[]
+        for node,parents in walk(fn):
+            if (node.get('kind')!='ParenExpr' or not parents
+                    or not self.discard_context(node,parents[-1]) or not self.span(node)):continue
+            value=unwrap(node['inner'][0])
+            if not (value.get('kind')=='BinaryOperator'and value.get('opcode')=='='
+                    or value.get('kind')=='CompoundAssignOperator'):continue
+            start,end=self.span(node)
+            if self.data[start:start+1]!=b'(' or self.data[end-1:end]!=b')':continue
+            edits.extend([[start,start+1,''],[end-1,end,'']])
+        runs=[]
+        for edit in sorted(edits,key=lambda item:item[0]):
+            if runs and runs[-1][1]==edit[0]:runs[-1][1]=edit[1]
+            else:runs.append([edit[0],edit[1],edit])
+        for start,end,first in runs:
+            left=self.data[max(0,start-3):start]
+            right=self.data[end:end+3]
+            def word_byte(part):
+                return bool(part) and (part.isalnum() or part in (b'_',b'\\') or part[0]>=128)
+            separate=word_byte(left[-1:]) and word_byte(right[:1])
+            if not separate:
+                try:
+                    before,after=left.decode('utf-8'),right.decode('utf-8')
+                    separate=tokens(before+after)[0]!=tokens(before)[0]+tokens(after)[0]
+                except UnicodeDecodeError:
+                    separate=True
+            if separate:first[2]=' '
+        return [self.group('discarded_assignment_parentheses',fn,edits,
+            'Only physical delimiters of discarded built-in C assignment statements; separators prevent neighboring token joins; preserve operand/macro/comment bytes, lines, stores and calls; observers, expanded/continued spellings, GNU value tails and C++ retained')]if edits else []
+
     def discard_assignments(self, fn, nodes):
         from refactor_c_cleanup import canonical
         root=next(n for n in fn.get('inner',[]) if n.get('kind')=='CompoundStmt')
@@ -1079,7 +1795,7 @@ class CleanupPatterns:
         if re.search(r'\b(?:__(?:LINE|COUNTER)__|__typeof__|__typeof|typeof|typeof_unqual|__auto_type)\b',self.text(fn)):return []
         opaque={'StmtExpr','GenericSelectionExpr','ChooseExpr','TypeOfExprType','IndirectGotoStmt','SEHTryStmt','CoroutineBodyStmt'}
         if any(n.get('kind')in opaque for n,_ in walk(fn)):return []
-        flow=ValueFlow(fn)
+        flow=self.value_flow(fn)
         if not flow.valid:return []
         all_declarations={n['id']:n for n,_ in walk(fn)if n.get('kind')=='VarDecl'}
         locals={}
@@ -1469,7 +2185,7 @@ class CleanupPatterns:
 
     def named_vector_components(self, fn, nodes):
         root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
-        if nodes is not root.get('inner') or any(n.get('kind') == 'CXXRecordDecl' for n in self.nodes.values()):
+        if nodes is not root.get('inner') or self.cpp_records_present():
             return []
         edits = []
         macros = set(self.config.get('cleanup_macro_names', []))
@@ -1513,7 +2229,7 @@ class CleanupPatterns:
         contract = self.config.get('cleanup_layout', {}).get('signed_arithmetic', {})
         if nodes is not root.get('inner') or contract.get('no_overflow') is not True or not self.config.get('twos_complement'):
             return []
-        if any(n.get('kind') == 'CXXRecordDecl' for n in self.nodes.values()):
+        if self.cpp_records_present():
             return []
         arrays = {tuple(p) for p in contract.get('arrays', [])}
         vector_locals = set()
@@ -1539,6 +2255,11 @@ class CleanupPatterns:
                 if base.get('name'):
                     path.insert(0, base['name'])
                 base = unwrap(base['inner'][0])
+                vector_type = self.layout_type(base).rstrip(' *')
+                vector_layout = self.config.get('cleanup_layout', {}).get('vectors', {}).get(vector_type, {})
+                if (vector_type in contract.get('vectors', []) and len(path) == 1
+                        and path[0] in vector_layout.get('arrays', [])):
+                    return True
                 if (self.layout_type(base).rstrip(' *'), '.'.join(path)) in arrays:
                     return True
             return False
@@ -1748,7 +2469,7 @@ class CleanupPatterns:
     def component_copies(self, fn, nodes):
         from refactor_c_cleanup import assignment
         from refactor_source import TOKEN
-        if any(n.get('kind') == 'CXXRecordDecl' for n in self.nodes.values()):
+        if self.cpp_records_present():
             return []
         root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
         if nodes is not root.get('inner'):
@@ -2018,7 +2739,7 @@ class CleanupPatterns:
                 fn = next((p for p in self.parents.get(identifier, ()) if p.get('kind')=='FunctionDecl'), None)
                 producer = next((p for p in reversed(self.parents.get(identifier, ())) if p.get('kind')=='DeclStmt'), None)
                 if not fn or not producer:return None
-                flow = getattr(self, '_value_flows', {}).get(fn['id']) or ValueFlow(fn)
+                flow = self.value_flow(fn)
                 uses = [n for expr in (left,right) for n,_ in walk(expr) if n.get('kind')=='DeclRefExpr']
                 alias_reads = {n['id'] for n in uses if ref(n)==identifier}
                 pointer_reads = {n['id'] for n in uses if ref(n)==base[0]}
@@ -2094,7 +2815,7 @@ class CleanupPatterns:
         root = next(n for n in fn['inner'] if n.get('kind') == 'CompoundStmt')
         if nodes is not root.get('inner'):
             return []
-        flow = ValueFlow(fn)
+        flow = self.value_flow(fn)
         if not flow.valid or any(n.get('kind') in ('StmtExpr', 'SEHTryStmt', 'CoroutineBodyStmt') for n, _ in walk(fn)):
             return []
         edits = []; identifiers = set()
@@ -2195,6 +2916,9 @@ class CleanupPatterns:
             parents = self.parents.get(identifier, ())
             statement = parents[-1] if parents else {}
             span = self.statement_span(statement) if statement.get('kind') == 'DeclStmt' else None
+            if (not declaration.get('init') and covered(identifier, own)
+                    and self.declaration_edit(identifier) is None):
+                rejected.add(identifier)
             if (declaration.get('init') and covered(identifier, own) and span
                     and not any(a <= span[0] and span[1] <= b and not text for a,b,text in own)):
                 rejected.add(identifier)
@@ -2231,7 +2955,7 @@ class CleanupPatterns:
         if any(any(a.get('kind') == 'ReturnsTwiceAttr' for a in self.nodes.get(ref(n['inner'][0]), {}).get('inner', []))
                or 'returns_twice' in canonical(n['inner'][0]) for n in syntax if n.get('kind') == 'CallExpr'):
             return []
-        flow = getattr(self, '_value_flows', {}).get(fn['id']) or ValueFlow(fn)
+        flow = self.value_flow(fn)
         if not flow.valid:
             return []
         declarations = [n for n, _ in walk(fn) if n.get('kind', '').endswith('Decl') and n.get('name')]
@@ -2312,7 +3036,7 @@ class CleanupPatterns:
     def forward_array_values(self, fn, nodes):
         from refactor_c_cleanup import assignment, ref, canonical, constant
         root = next(n for n in fn.get('inner', []) if n.get('kind') == 'CompoundStmt')
-        if nodes is not root.get('inner') or any(n.get('kind') == 'CXXRecordDecl' for n in self.nodes.values()):
+        if nodes is not root.get('inner') or self.cpp_records_present():
             return []
         arrays = {}; declarations = {}
         for declaration, _ in walk(root):
@@ -2370,15 +3094,11 @@ class CleanupPatterns:
     def forward_value_versions(self, fn, nodes):
         from refactor_c_cleanup import assignment, ref, canonical
         from refactor_c_flow import ValueFlow
-        if not hasattr(self, '_value_flows'):
-            self._value_flows = {}
-        if fn['id'] not in self._value_flows:
-            self._value_flows[fn['id']] = ValueFlow(fn)
-        flow = self._value_flows[fn['id']]
+        flow = self.value_flow(fn)
         groups = []
         flags = self.config.get('arguments', []) + [a for profile in self.config.get('configurations', {}).values() for a in profile]
         cpp = self.source.suffix.lower() in ('.cpp', '.cc', '.cxx', '.hpp') or any('c++' in flag for flag in flags)
-        if any(n.get('kind') in ('IndirectGotoStmt', 'CXXTryStmt', 'CXXThrowExpr', 'StmtExpr', 'SEHTryStmt', 'CoroutineBodyStmt') for n, _ in walk(fn)):
+        if self.forwarding_has_opaque_control(fn):
             return groups
         for index, first in enumerate(nodes):
             pair = assignment(first)
@@ -2597,7 +3317,7 @@ class CleanupPatterns:
         from refactor_c_cleanup import assignment, ref, canonical
         from refactor_c_flow import ValueFlow
         if self.source.suffix.lower() not in ('.c', '.h'):return []
-        flow = getattr(self, '_value_flows', {}).get(fn['id']) or ValueFlow(fn)
+        flow = self.value_flow(fn)
         if not flow.valid:return []
         groups = []
         for index, first in enumerate(statements):
@@ -2669,7 +3389,7 @@ class CleanupPatterns:
         from refactor_c_cleanup import assignment, ref
         from refactor_c_flow import ValueFlow
         if self.source.suffix.lower() not in ('.c', '.h'):return []
-        flow = getattr(self, '_value_flows', {}).get(fn['id']) or ValueFlow(fn)
+        flow = self.value_flow(fn)
         if not flow.valid:return []
         groups = []
         for index, (first, store) in enumerate(zip(statements, statements[1:])):
@@ -2734,7 +3454,7 @@ class CleanupPatterns:
         from refactor_c_cleanup import assignment, ref
         from refactor_c_flow import ValueFlow
         if self.source.suffix.lower() not in ('.c', '.h'):return []
-        flow = getattr(self, '_value_flows', {}).get(fn['id']) or ValueFlow(fn)
+        flow = self.value_flow(fn)
         if not flow.valid:return []
         groups=[]
         for index, first in enumerate(statements):
@@ -2793,7 +3513,7 @@ class CleanupPatterns:
         from refactor_c_cleanup import assignment, ref, canonical
         from refactor_c_flow import ValueFlow
         if self.source.suffix.lower() not in ('.c','.h'):return []
-        flow=getattr(self,'_value_flows',{}).get(fn['id']) or ValueFlow(fn)
+        flow=self.value_flow(fn)
         if not flow.valid:return []
         definitions={}
         values={}
@@ -3015,7 +3735,7 @@ class CleanupPatterns:
     def copy_chains(self, fn, nodes):
         from refactor_c_cleanup import ref, canonical
         groups = []
-        if any(n.get('kind') == 'CXXRecordDecl' for n in self.nodes.values()):
+        if self.cpp_records_present():
             return groups
         for offset, (first, second) in enumerate(zip(nodes, nodes[1:])):
             a, b = self.copy_loop(first), self.copy_loop(second)
@@ -3106,7 +3826,7 @@ class CleanupPatterns:
         from refactor_c_cleanup import ref, constant, assignment
         from refactor_c_flow import ValueFlow
         root = next(n for n in fn.get('inner',[]) if n.get('kind') == 'CompoundStmt')
-        if nodes is not root.get('inner') or any(n.get('kind') == 'CXXRecordDecl' for n in self.nodes.values()):
+        if nodes is not root.get('inner') or self.cpp_records_present():
             return []
         edits=[]; external_indices=set(); loop_spans=[]; flow=None
         for loop,_ in walk(root):
@@ -3140,7 +3860,7 @@ class CleanupPatterns:
                     or not all(expression_pure(c)for c in statement['inner']) for statement in statements):
                 continue
             if not local:
-                if flow is None:flow=ValueFlow(fn)
+                if flow is None:flow=self.value_flow(fn)
                 observed=flow.reads(inc,identifier)
                 region=self.span(loop)
                 if observed is None or any(not self.span(self.nodes[key])
@@ -3199,6 +3919,12 @@ class CleanupPatterns:
         return [self.group('vector_components',fn,edits,'Fixed three-step pure vector statements; external index has no live-out value; preserve native component types and real array traversals')] if edits else []
 
     def c_syntax_identity_function(self, fn):
+        key = id(fn)
+        if key not in self._syntax_identity_cache:
+            self._syntax_identity_cache[key] = (fn, self.uncached_c_syntax_identity_function(fn))
+        return self._syntax_identity_cache[key][1]
+
+    def uncached_c_syntax_identity_function(self, fn):
         from refactor_source import TOKEN
         flags = self.config.get('arguments', []) + [a for p in self.config.get('configurations', {}).values() for a in p]
         if self.source.suffix.lower() in ('.cpp', '.cc', '.cxx', '.hpp') or any('++' in a or a == '/TP' for a in flags):
@@ -3328,3 +4054,7 @@ class CleanupPatterns:
     def bounded_magnitudes(self, fn, nodes):
         from refactor_c_magnitude import bounded_magnitudes
         return bounded_magnitudes(self, fn, nodes)
+
+    def word_magnitudes(self, fn, nodes):
+        from refactor_c_magnitude import bounded_magnitudes
+        return bounded_magnitudes(self, fn, nodes, word_mode=True)

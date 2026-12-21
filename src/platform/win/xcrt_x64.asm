@@ -161,6 +161,20 @@ sqrtf proc frame
     ret
 sqrtf endp
 
+atanf proc frame
+    sub rsp, 8
+    .allocstack 8
+    .endprolog
+    movss dword ptr [rsp], xmm0
+    fld dword ptr [rsp]
+    fld1
+    fpatan
+    fstp dword ptr [rsp]
+    movss xmm0, dword ptr [rsp]
+    add rsp, 8
+    ret
+atanf endp
+
 atan2 proc frame
     sub rsp, 16
     .allocstack 16
@@ -190,5 +204,21 @@ atan2f proc frame
     add rsp, 16
     ret
 atan2f endp
+
+ldexp proc frame
+    sub rsp, 16
+    .allocstack 16
+    .endprolog
+    movsd qword ptr [rsp], xmm0
+    mov dword ptr [rsp+8], edx
+    fild dword ptr [rsp+8]
+    fld qword ptr [rsp]
+    fscale
+    fstp st(1)
+    fstp qword ptr [rsp]
+    movsd xmm0, qword ptr [rsp]
+    add rsp, 16
+    ret
+ldexp endp
 
 end

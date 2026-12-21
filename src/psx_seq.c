@@ -4712,6 +4712,7 @@ uint32 spu_sequence_guest_stop(sint16 sequence, sint16 separation, SpuSequencePa
 }
 #endif
 
+#if XPORT_LIBSND_GUEST_CALLBACKS
 static uint32 sequence_guest_mask(uint32 low, uint32 high)
 {
     uint32 upper = r_u8(high);
@@ -4822,6 +4823,7 @@ uint32 spu_sequence_guest_flush(const SpuVmGuestFlushBinding *flush, SpuVmGuestM
     w_u16(flush->noise_high, 0);
     return result;
 }
+#endif
 
 #if defined(XPORT_NATIVE_VM) && XPORT_NATIVE_VM
 uint32 spu_sequence_guest_all_key_off(void)
@@ -4931,6 +4933,7 @@ uint32 spu_sequence_guest_initialize(const SpuVmGuestInitializeBinding *initiali
     return ops->flush();
 }
 
+#if XPORT_LIBSND_GUEST_CALLBACKS
 sint32 spu_vab_open_head_guest(uint32 header, sint16 requested_bank, uint32 allocator, uint32 argument, const SpuVabGuestOpenBinding *open, const SpuVabGuestOpenOps *ops)
 {
     SpuVmGuestBinding binding = spu_vm_binding();
@@ -5024,3 +5027,4 @@ no_bank:
     ops->transfer_mode(0);
     return -1;
 }
+#endif

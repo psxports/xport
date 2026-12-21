@@ -130,7 +130,9 @@ static float audio_output[XPORT_AUDIO_OUTPUT_FRAMES * 2];
 static uint32 audio_clock_before;
 static uint32 audio_clock_rate;
 static uint32 audio_clock_valid;
+static uint32 audio_clock_debt;
 static double audio_clock_deadline;
+static double audio_clock_last_us;
 
 volatile uint32 g_xport_audio_submitted_buffers;
 volatile uint32 g_xport_audio_nonzero_buffers;
@@ -664,11 +666,23 @@ void xport_audio_vblank(uint32 before, uint32 rate)
     spu_dispatch_pending_irq();
     if (!audio_active || !rate)
         return;
-    /* Keep sample deadlines on the field timeline during catch-up */
+    /* Keep burst catch-up PCM stale, then recover when ordinary delivery resumes */
+    double now_us = (double)xport_timer_get();
+    double period_us = rate == FIELD_RATE ? 1000000.0 * FIELD_RATE_DENOMINATOR / FIELD_RATE_NUMERATOR : 1000000.0 / rate;
     if (!audio_clock_valid || audio_clock_rate != rate || (sint32)(before - audio_clock_before) <= 0)
-        audio_clock_deadline = (double)xport_timer_get();
+        audio_clock_deadline = now_us;
     else
-        audio_clock_deadline += (double)(uint32)(before - audio_clock_before) * (rate == FIELD_RATE ? 1000000.0 * FIELD_RATE_DENOMINATOR / FIELD_RATE_NUMERATOR : 1000000.0 / rate);
+    {
+        double elapsed_us = now_us - audio_clock_last_us;
+        audio_clock_deadline += (double)(uint32)(before - audio_clock_before) * period_us;
+        if (audio_clock_debt && now_us - audio_clock_deadline > 150000.0 && elapsed_us >= period_us * 0.5)
+            audio_clock_deadline = now_us;
+        /* A later field jump must not restore debt already forgiven at paced delivery */
+        if (audio_clock_deadline - now_us > period_us)
+            audio_clock_deadline = now_us;
+    }
+    audio_clock_debt = now_us - audio_clock_deadline > 150000.0;
+    audio_clock_last_us = now_us;
     audio_clock_before = before;
     audio_clock_rate = rate;
     audio_clock_valid = 1;

@@ -17,6 +17,37 @@ __CIatan2 proc
     ret
 __CIatan2 endp
 
+; Truncate the x87 result to EDX:EAX while preserving the caller's control word
+public __ftol2_sse
+__ftol2_sse proc
+    sub esp, 16
+    fnstcw WORD PTR[esp+8]
+    mov ax, WORD PTR[esp+8]
+    or ax, 0c00h
+    mov WORD PTR[esp+10], ax
+    fldcw WORD PTR[esp+10]
+    fistp QWORD PTR[esp]
+    fldcw WORD PTR[esp+8]
+    mov eax, DWORD PTR[esp]
+    mov edx, DWORD PTR[esp+4]
+    add esp, 16
+    ret
+__ftol2_sse endp
+
+; The compiler passes and returns the binary64 argument in XMM0
+public __libm_sse2_atan_precise
+__libm_sse2_atan_precise proc
+    sub esp, 8
+    movsd QWORD PTR[esp], xmm0
+    fld QWORD PTR[esp]
+    fld1
+    fpatan
+    fstp QWORD PTR[esp]
+    movsd xmm0, QWORD PTR[esp]
+    add esp, 8
+    ret
+__libm_sse2_atan_precise endp
+
 ; Convert unsigned EDX:ECX to binary32 in XMM0
 public __ultof3
 __ultof3 proc
@@ -408,5 +439,25 @@ restore:
     mov esp, [edx+16]
     jmp dword ptr [edx+20]
 _longjmp endp
+
+public _ldexp
+public _sqrt
+_sqrt proc
+    fld qword ptr [esp+4]
+    fsqrt
+    fstp qword ptr [esp+4]
+    fld qword ptr [esp+4]
+    ret
+_sqrt endp
+
+_ldexp proc
+    fild dword ptr [esp+12]
+    fld qword ptr [esp+4]
+    fscale
+    fstp st(1)
+    fstp qword ptr [esp+4]
+    fld qword ptr [esp+4]
+    ret
+_ldexp endp
 
 end

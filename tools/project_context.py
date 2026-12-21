@@ -7,6 +7,7 @@ from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 
 from xport_project import load_project
@@ -494,6 +495,49 @@ def queue(root, config, image=None, limit=8, after=None, state=None):
             'excluded_occurrences': excluded_count}
 
 
+def native_replacement_binding(root, binding, cache, *, identity=None):
+    retired = binding.get('native_retirement')
+    if retired is None:
+        body = source_body(root, binding['source'], binding['symbol'], cache=cache)
+        if body['sha256'] != binding['source_body_sha256']:
+            raise ValueError('Stale native replacement body: %s:%s' %
+                             (binding['source'], binding['symbol']))
+        return
+    from source_index import ledger_source, source_functions, source_inventory, source_relative
+    ledger_source(root, binding)
+    historical = (root / binding['source']).resolve()
+    if (not historical.is_relative_to((root / 'src').resolve()) or
+            historical.suffix.lower() not in ('.c', '.cpp', '.cc', '.h', '.hpp') or
+            not binding.get('symbol') or
+            not re.fullmatch(r'[0-9a-f]{64}', binding.get('source_body_sha256', ''))):
+        raise ValueError('Native replacement retirement requires its historical source binding')
+    current = binding.get('current_bindings')
+    if not isinstance(current, list) or not current:
+        raise ValueError('Native replacement retirement requires current body bindings')
+    for entry in current:
+        if not isinstance(entry, dict) or entry.get('native_retirement') is not None:
+            raise ValueError('Native replacement current bindings must be active bodies')
+        native_replacement_binding(root, entry, cache)
+    inventory_key = ('native_replacement_retirement_inventory',)
+    if inventory_key not in cache:
+        from marker_names import canonicalize
+        inventory = []
+        for path in source_inventory(root):
+            if not path.is_relative_to((root / 'src').resolve()):
+                continue
+            relative = source_relative(root, path)
+            if relative not in cache:
+                cache[relative] = canonicalize(root, source_functions(
+                    path.read_text(encoding='utf-8-sig'), relative))
+            inventory.extend((relative, body) for body in cache[relative])
+        cache[inventory_key] = inventory
+    for relative, body in cache[inventory_key]:
+        if relative == binding['source'] and body['name'] == binding['symbol']:
+            raise ValueError('Native replacement retirement conflicts with a current body')
+        if identity is not None and (identity[1], identity[0]) in body['markers']:
+            raise ValueError('Native replacement retirement conflicts with a current marker')
+
+
 def decompilation_exclusions(root, config, db):
     relative = config.get('analysis', {}).get('decompilation_exclusions')
     if relative is None:
@@ -580,11 +624,9 @@ def decompilation_exclusions(root, config, db):
         row = db.execute('SELECT sha256 FROM functions WHERE image=? AND address=?', identity).fetchone()
         if row is None or row['sha256'] != replacement['sha256']:
             raise ValueError('Stale decompilation exclusion: %s:%08X' % identity)
-        for binding in [replacement, *replacement.get('dependencies', [])]:
-            body = source_body(root, binding['source'], binding['symbol'], cache=source_cache)
-            if body['sha256'] != binding['source_body_sha256']:
-                raise ValueError('Stale native replacement body: %s:%s' %
-                                 (binding['source'], binding['symbol']))
+        native_replacement_binding(root, replacement, source_cache, identity=identity)
+        for binding in replacement.get('dependencies', []):
+            native_replacement_binding(root, binding, source_cache)
         result[identity] = None
     return result
 
@@ -692,6 +734,18 @@ def ledger_document(root):
         with closing(db):
             for row in db.execute('SELECT * FROM translations ORDER BY image,address'):
                 key = (row['image'], row['address'])
+                historical = entries.get(key, {})
+                retirement = historical.get('native_retirement')
+                if isinstance(retirement, dict) and 'retired_body_sha256' in retirement:
+                    # retain SQL provenance only for the exact superseded body
+                    if (historical.get('sha256') != row['original_sha256'] or
+                            historical.get('source') != row['source'] or
+                            historical.get('symbol') != row['symbol'] or
+                            retirement['retired_body_sha256'] != row['body_sha256']):
+                        raise ValueError('Stale SQL retirement: %s:%08X' % key)
+                    from source_index import ledger_source
+                    ledger_source(root, historical)
+                    continue
                 refs = [r[0].split('#', 1)[0] for r in db.execute(
                     'SELECT path FROM translation_evidence WHERE image=? AND address=? ORDER BY path', key)
                     if not r[0].startswith('@xport/')]

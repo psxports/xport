@@ -212,6 +212,46 @@ class NativeFieldTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.query(source, 'state.phase[0]')
 
+    def test_dot_and_arrow_queries_share_logical_paths(self):
+        text = 'void f(void){state->phase.index=1;state.phase->index+=2;use(state->phase->index);use(state.phase.index_extra);}'
+        dot = self.query(text, 'state.phase.index')
+        arrow = self.query(text, 'state->phase->index')
+        self.assertEqual(dot['site_count'],3)
+        self.assertEqual(dot['sites'],arrow['sites'])
+        self.assertEqual(dot['direction_counts'],{'write':1,'read_write':1,'read':1})
+        self.assertEqual(dot['relation_counts'],{'exact':3})
+        self.assertEqual(dot['canonical_field'],arrow['canonical_field'])
+        self.assertIn('state->phase.index',[r['field'] for r in dot['sites']])
+
+    def test_exact_members_precede_ancestor_noise_and_dependencies(self):
+        text = ('void reset(void){state=initial;clear(&state);}'
+                'void leaf(void){state->phase.index=1;}'
+                'void unrelated(void){state_extra.phase.index=2;state2.phase.index=3;}'
+                'void early(void){reset();}void late(void){leaf();}')
+        result = self.query(text,'state.phase.index',dependencies=True,limit=1)
+        self.assertEqual(result['site_count'],3)
+        self.assertEqual(result['sites'][0]['symbol'],'leaf')
+        self.assertEqual(result['sites'][0]['relation'],'exact')
+        self.assertEqual(result['relation_counts'],{'ancestor':2,'exact':1})
+        self.assertTrue(result['sites_truncated'])
+        self.assertEqual(result['incoming_call_count'],2)
+        self.assertEqual(result['incoming_calls'][0]['callee'],'leaf')
+        self.assertTrue(result['incoming_calls_truncated'])
+        full = self.query(text,'state.phase.index',dependencies=True)
+        self.assertEqual([x['relation'] for x in full['sites']],['exact','ancestor','ancestor'])
+
+    def test_native_member_operator_boundaries_and_filters(self):
+        text = ('void f(void){p->node.value=1;use(p->node.value.child);use(p->nodes.value);'
+                'p_extra->node.value=2;p0.node.value=3;p_foo.node.value=4;}'
+                'void g(void){use(p.node->value);}')
+        result = self.query(text,'p.node.value',symbols=['f'],reads=True)
+        self.assertEqual(result['site_count'],1)
+        self.assertEqual(result['sites'][0]['field'],'p->node.value.child')
+        self.assertEqual(result['sites'][0]['relation'],'descendant')
+        writes = self.query(text,'p->node->value',writes=True)
+        self.assertEqual(writes['site_count'],1)
+        self.assertEqual(writes['sites'][0]['field'],'p->node.value')
+
     def test_function_hash_uses_same_newline_domain_as_source_index(self):
         text = 'void f(void){\nstate.phase=1;\n}\n'
         lf = access.native_members(text, 'src/fixture.c')

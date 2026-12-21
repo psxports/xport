@@ -2470,9 +2470,22 @@ failed:
     return -1;
 }
 
+static void vab_retire_voices(sint16 bank)
+{
+    // keep physical key events and release envelopes under the existing SPU owner
+    for (uint32 voice = 0; voice < SPU_VOICE_COUNT; ++voice)
+    {
+        if (bank < 0 || native_vm.voices[voice].bank == (uint16)bank)
+        {
+            native_vm.voices[voice].bank = 0xFFFF;
+        }
+    }
+}
+
 void spu_vab_reset_native(void)
 {
     xport_audio_lock();
+    vab_retire_voices(-1);
     memset(libsnd.banks, 0, sizeof(libsnd.banks));
     libsnd.next_sound_ram_address = 0x1010;
     libsnd.vab_transfer_complete = 1;
@@ -2519,6 +2532,7 @@ uint32 spu_vab_close_sticky(sint16 bank)
         *transfer.completion = 1;
         libsnd.vab_transfer_complete = 1;
     }
+    vab_retire_voices(bank);
     SpuFree(entry->body_address);
     if (libsnd.vab_partial_bank == bank)
     {
@@ -2546,6 +2560,7 @@ void SsVabClose(sint16 bank)
             libsnd.vab_partial_remaining = 0;
             libsnd.vab_partial_bank = -1;
         }
+        vab_retire_voices(bank);
         memset(libsnd.banks + bank, 0, sizeof(libsnd.banks[bank]));
         // Reclaim the free tail without moving any live sample data
         for (index = 0; index < VAB_BANK_COUNT; ++index)
@@ -4316,6 +4331,63 @@ static uint32 spu_set_register_mask(sint32 mode, uint32 mask, uint32 low_address
     spu_reset_write(low_address + 2, high, native);
     xport_audio_unlock();
     return result & SPU_ALLCH;
+}
+
+uint32 spu_set_irq_mode(uint32 mode)
+{
+    if (mode == 0 || mode == 3)
+        spu_reset_write(SPU_REGISTER_BASE + 426, spu_reset_read(SPU_REGISTER_BASE + 426, 1) & 0xFFBF, 1);
+    if (mode == 1 || mode == 3)
+        spu_reset_write(SPU_REGISTER_BASE + 426, spu_reset_read(SPU_REGISTER_BASE + 426, 1) | 0x40, 1);
+    return mode;
+}
+
+uint32 spu_set_pitch_lfo_voice(uint32 mode, uint32 mask)
+{
+    uint32 buffered, first, second, packed;
+    uint32 first_mask = mask & 0xFFFF;
+    uint32 second_mask = mask >> 16 & 0xFF;
+    xport_audio_lock();
+    buffered = spu_key_control->event_mode & 1;
+    first = buffered ? spu_key_control->pitch_mask[0] : spu_reset_read(SPU_REGISTER_BASE + 400, 1);
+    second = buffered ? spu_key_control->pitch_mask[1] : spu_reset_read(SPU_REGISTER_BASE + 402, 1);
+    packed = first | (second & 0xFF) << 16;
+    if (mode == 1)
+    {
+        first |= first_mask;
+        second |= second_mask;
+        packed |= mask & 0xFFFFFF;
+    }
+    else if (mode == 0)
+    {
+        first &= ~first_mask;
+        second &= ~second_mask;
+        packed &= ~(mask & 0xFFFFFF);
+    }
+    else if (mode == 8)
+    {
+        first = first_mask;
+        second = second_mask;
+        packed = mask & 0xFFFFFF;
+    }
+    else
+    {
+        xport_audio_unlock();
+        return packed & 0xFFFFFF;
+    }
+    if (buffered)
+    {
+        spu_key_control->pitch_mask[0] = (uint16)first;
+        spu_key_control->pitch_mask[1] = (uint16)second;
+        spu_key_control->event_flags |= 2;
+    }
+    else
+    {
+        spu_reset_write(SPU_REGISTER_BASE + 400, (uint16)first, 1);
+        spu_reset_write(SPU_REGISTER_BASE + 402, (uint16)second, 1);
+    }
+    xport_audio_unlock();
+    return packed & 0xFFFFFF;
 }
 
 uint32 SpuSetNoiseVoice(sint32 mode, uint32 mask)

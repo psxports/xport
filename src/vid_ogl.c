@@ -3,6 +3,7 @@
 #endif
 
 #include "vid.h"
+#include "hd_flares.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -91,6 +92,20 @@ struct VID_MATERIAL
     uint64 revision;
 };
 
+struct HD_FLARES
+{
+    HD_FLARES *next;
+    HD_FLARES_CONFIG config;
+    VID_TARGET *target[3];
+    VID_GEOMETRY *triangle;
+    VID_MATERIAL *material;
+    uint32 current, previous, spare;
+    sint32 ready, previous_ready, pending;
+    uint64 stamp, pending_stamp;
+};
+
+static HD_FLARES *flare_owners;
+
 struct VID_SAMPLE
 {
     struct VID_SAMPLE *next;
@@ -115,6 +130,7 @@ typedef struct VID_DRAW
     float fog[12];
     float clear[4];
     float sample_x, sample_y;
+    uint32 sample_surface;
     const float *uniforms;
     uint32 uniform_count;
 } VID_DRAW;
@@ -123,7 +139,8 @@ enum
 {
     VID_RECORD_BLIT_TARGET = 5,
     VID_RECORD_CAPTURE_TARGET,
-    VID_RECORD_CLEAR_VIEWPORT
+    VID_RECORD_CLEAR_VIEWPORT,
+    VID_RECORD_CAPTURE_COLOR
 };
 
 #if defined(AP_WEB)
@@ -544,11 +561,6 @@ static sint32 vid_context_init(void *window)
     glGenBuffers(1, &vid_blit_buffer);
     glGenTextures(1, &vid_blit_texture);
     glDepthFunc(GL_LEQUAL);
-    if (glGetError() != GL_NO_ERROR)
-    {
-        vid_context_free();
-        return 0;
-    }
     return 1;
 }
 
@@ -579,14 +591,12 @@ static void vid_update_size(sint32 *width, sint32 *height)
 #endif
 }
 
-static uint32 vid_allocation_failed;
-
 static sint32 vid_render_status(void)
 {
-#if defined(AP_WEB) && defined(NDEBUG)
-    return !vid_allocation_failed && !emscripten_is_webgl_context_lost(vid_context);
+#if defined(AP_WEB)
+    return !emscripten_is_webgl_context_lost(vid_context);
 #else
-    return !vid_allocation_failed && glGetError() == GL_NO_ERROR;
+    return 1;
 #endif
 }
 
@@ -608,11 +618,6 @@ static void vid_buffer_upload(GLenum target, size_t bytes, const void *data, GLe
     if (*storage < capacity)
     {
         glBufferData(target, (GLsizeiptr)capacity, NULL, usage);
-        if (glGetError() != GL_NO_ERROR)
-        {
-            vid_allocation_failed = 1;
-            return;
-        }
         *storage = capacity;
     }
     glBufferSubData(target, 0, (GLsizeiptr)bytes, data);
@@ -627,7 +632,7 @@ static sint32 vid_swap(void)
 #if defined(AP_WEB)
     return vid_render_status();
 #else
-    return !vid_allocation_failed && SwapBuffers(vid_device) && glGetError() == GL_NO_ERROR;
+    return SwapBuffers(vid_device) != 0;
 
 #endif
 }
@@ -756,8 +761,6 @@ static void vid_tex_upload(VID_TEXTURE *texture, uint32 filter, uint32 repeat)
             else
                 glTexImage2D(target, 0, info->internal, texture->width, texture->height, 0, format, type, texture->pixels);
             texture->allocated = 1;
-            if (glGetError() != GL_NO_ERROR)
-                vid_allocation_failed = 1;
         }
         else
         {
@@ -925,8 +928,6 @@ static sint32 vid_target_storage(VID_TARGET *target, uint32 width, uint32 height
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
             return 0;
     }
-    if (glGetError() != GL_NO_ERROR)
-        return 0;
     texture->width = width;
     texture->height = height;
     texture->allocated = 1;
@@ -971,7 +972,7 @@ static sint32 vid_target_mip_storage(VID_TARGET *target, uint32 level)
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->object, level);
     GLenum color = GL_COLOR_ATTACHMENT0;
     glDrawBuffers(1, &color);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE || glGetError() != GL_NO_ERROR)
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         return 0;
     target->mip_fbo_valid |= 1u << level;
     return 1;
@@ -1103,6 +1104,31 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
         }
         if (draws->capture)
         {
+            if (draws->pass == VID_RECORD_CAPTURE_COLOR)
+            {
+                VID_TARGET *target = draws->capture;
+                if (target->texture->width != width || target->texture->height != height)
+                {
+                    target->ready = 0;
+                    draw_failed = 1;
+                    draws = draws->next;
+                    continue;
+                }
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, frame_target->framebuffer);
+                glReadBuffer(GL_COLOR_ATTACHMENT0);
+                glActiveTexture(GL_TEXTURE0);
+                active_unit = 0;
+                glBindTexture(GL_TEXTURE_2D, target->texture->object);
+                glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+                applied_textures[0] = NULL;
+                texture_valid &= ~1u;
+                target->ready = vid_render_status();
+                draw_failed |= !target->ready;
+                if (target->ready)
+                    vid_texture_rendered(target->texture);
+                draws = draws->next;
+                continue;
+            }
             const sint32 capture = draws->pass == VID_RECORD_CAPTURE_TARGET;
             VID_TARGET *source = capture ? frame_target : draws->capture;
             GLint read, destination = 0;
@@ -1159,7 +1185,15 @@ static sint32 vid_render(const VID_DRAW *draws, const float *clear, sint32 frame
             sint32 y = viewport.y + (sint32)(draws->sample_y * viewport.h);
             if (x >= 0 && x < width && y >= 0 && y < height)
             {
+                GLint read_buffer = 0;
+                if (draws->sample_surface)
+                {
+                    glGetIntegerv(GL_READ_BUFFER, &read_buffer);
+                    glReadBuffer(GL_COLOR_ATTACHMENT1);
+                }
                 glReadPixels(x, height - y - 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, color);
+                if (draws->sample_surface)
+                    glReadBuffer((GLenum)read_buffer);
                 draws->sample->color = (uint32)color[0] << 16 | (uint32)color[1] << 8 | color[2];
             }
             draws = draws->next;
@@ -2210,7 +2244,6 @@ sint32 vid_target_copy(VID_TARGET *destination, const VID_TARGET *source)
                 glDrawBuffers(1, &color);
             }
         }
-        result = glGetError() == GL_NO_ERROR;
         destination->ready = result;
         if (result)
         {
@@ -2254,31 +2287,23 @@ sint32 vid_target_copy_mip(VID_TARGET *destination, uint32 level, const VID_TARG
         uint32 w = texture->width >> index, h = texture->height >> index;
         glTexImage2D(GL_TEXTURE_2D, index, texture->format == VID_RGBA16F ? GL_RGBA16F : GL_RGBA8, w ? w : 1, h ? h : 1, 0, GL_RGBA, texture->format == VID_RGBA16F ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, NULL);
     }
-    sint32 result = glGetError() == GL_NO_ERROR;
-    if (result)
-    {
-        destination->mip_storage_levels = levels;
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels - 1);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, source->framebuffer);
-        glReadBuffer(GL_COLOR_ATTACHMENT0);
-        glCopyTexSubImage2D(GL_TEXTURE_2D, level, 0, 0, 0, 0, width, height);
-        result = glGetError() == GL_NO_ERROR;
-    }
+    destination->mip_storage_levels = levels;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels - 1);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, source->framebuffer);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, level, 0, 0, 0, 0, width, height);
     if (destination->mip_base_version != texture->version)
     {
         destination->mip_base_version = texture->version;
         destination->mip_written = 1;
     }
-    if (result)
-    {
-        destination->mip_written |= 1u << level;
-        uint32 complete = levels == 32 ? UINT32_MAX : (1u << levels) - 1;
-        if ((destination->mip_written & complete) == complete)
-            texture->mip_version = texture->version;
-    }
+    destination->mip_written |= 1u << level;
+    uint32 complete = levels == 32 ? UINT32_MAX : (1u << levels) - 1;
+    if ((destination->mip_written & complete) == complete)
+        texture->mip_version = texture->version;
     glBindTexture(GL_TEXTURE_2D, previous_texture);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, previous_read);
-    return result;
+    return 1;
 }
 
 static VID_SHADER *vid_shader_create_impl(const char *vertex_source, const char *fragment, uint32 array)
@@ -2596,7 +2621,6 @@ sint32 vid_begin(float r, float g, float b)
     for (VID_UNIFORM_CHUNK *chunk = uniform_chunks; chunk; chunk = chunk->next)
         chunk->used = 0;
     frame_pass = 0;
-    vid_allocation_failed = 0;
     frame_active = 1;
     return 1;
 }
@@ -2852,6 +2876,15 @@ sint32 vid_capture_target(VID_TARGET *destination)
     return 1;
 }
 
+sint32 vid_capture_target_color(VID_TARGET *destination)
+{
+    if (!frame_active || !frame_target || frame_target_mip || frame_target->texture->format != VID_RGBA8 || frame_target->texture->array || frame_target->texture->cube || !destination || destination == frame_target || destination->released || !destination->storage_valid || destination->texture->format != VID_RGBA8 || destination->texture->array || destination->texture->cube || destination->texture->width != frame_width || destination->texture->height != frame_height || !vid_record(NULL, NULL, 0, 0, NULL, VID_RECORD_CAPTURE_COLOR))
+        return 0;
+    draw_tail->capture = destination;
+    ++destination->refs;
+    return 1;
+}
+
 sint32 vid_mask_available(void)
 {
     return frame_active && frame_target && frame_target->stencil && !frame_target_mip;
@@ -2899,10 +2932,182 @@ sint32 vid_cube_capture(VID_TARGET *target, const float clear[3], VID_CUBE_RENDE
     return vid_end();
 }
 
-sint32 vid_sample(VID_SAMPLE *sample, float x, float y)
+const char *hd_flares_vertex_shader(void)
+{
+    return "layout(location=0) in vec4 aPos;out vec2 vUV;out vec4 vColor;out float vDepth;out vec2 vFog;"
+           "void main(){gl_Position=aPos;vUV=aPos.xy*0.5+0.5;vColor=vec4(1.0);vDepth=0.0;vFog=vec2(0.0);}";
+}
+
+void hd_flares_free(HD_FLARES *flares)
+{
+    if (!flares)
+        return;
+    HD_FLARES **link = &flare_owners;
+    while (*link && *link != flares)
+    {
+        link = &(*link)->next;
+    }
+    if (!*link)
+        return;
+    *link = flares->next;
+    vid_mat_free(flares->material);
+    vid_mesh_free(flares->triangle);
+    for (uint32 index = 0; index < 3; ++index)
+    {
+        vid_target_free(flares->target[index]);
+    }
+    free(flares);
+}
+
+HD_FLARES *hd_flares_create(const HD_FLARES_CONFIG *config)
+{
+    if (!config || (config->mode != HD_FLARES_GPU && config->mode != HD_FLARES_PASSTHROUGH))
+        return NULL;
+    if (config->mode == HD_FLARES_GPU && (!config->width || !config->height || config->width > 16384 || config->height > 16384 || (config->format != VID_RGBA8 && config->format != VID_RGBA16F) || !config->shader || config->shader->released || config->history_aux >= VID_AUX_TEXTURES))
+        return NULL;
+    HD_FLARES *flares = calloc(1, sizeof(*flares));
+    if (!flares)
+        return NULL;
+    flares->config = *config;
+    flares->previous = 1;
+    flares->spare = 2;
+    flares->next = flare_owners;
+    flare_owners = flares;
+    if (config->mode == HD_FLARES_PASSTHROUGH)
+        return flares;
+    flares->material = vid_mat_create();
+    flares->triangle = vid_mesh_create(3);
+    for (uint32 index = 0; index < 3; ++index)
+    {
+        flares->target[index] = config->format == VID_RGBA8 ? vid_target_create() : vid_target_create_hdr();
+    }
+    if (!flares->material || !flares->triangle || !flares->target[0] || !flares->target[1] || !flares->target[2])
+    {
+        hd_flares_free(flares);
+        return NULL;
+    }
+    VID_VERTEX *vertices = vid_mesh_data(flares->triangle);
+    memset(vertices, 0, 3 * sizeof(*vertices));
+    for (uint32 index = 0; index < 3; ++index)
+    {
+        vertices[index].pos[0] = index == 1 ? 3.0f : -1.0f;
+        vertices[index].pos[1] = index == 2 ? 3.0f : -1.0f;
+        vertices[index].pos[3] = 1.0f;
+        vertices[index].uv[0] = index == 1 ? 2.0f : 0.0f;
+        vertices[index].uv[1] = index == 2 ? 2.0f : 0.0f;
+        for (uint32 component = 0; component < 4; ++component)
+        {
+            vertices[index].color[component] = 1.0f;
+        }
+    }
+    vid_mesh_commit(flares->triangle);
+    vid_mat_data(flares->material)->shader = config->shader;
+    vid_mat_commit(flares->material);
+    return flares;
+}
+
+void hd_flares_reset(HD_FLARES *flares)
+{
+    if (!flares)
+        return;
+    flares->ready = flares->previous_ready = flares->pending = 0;
+    flares->stamp = flares->pending_stamp = 0;
+}
+
+sint32 hd_flares_read(const HD_FLARES *flares, HD_FLARES_RESULT *result)
+{
+    if (!result)
+        return 0;
+    memset(result, 0, sizeof(*result));
+    if (!flares)
+        return 0;
+    result->mode = flares->config.mode;
+    if (result->mode == HD_FLARES_PASSTHROUGH)
+    {
+        result->ready = 1;
+        result->constant_visibility = 1;
+        return 1;
+    }
+    result->ready = flares->ready;
+    result->previous_ready = flares->previous_ready;
+    result->current = flares->ready ? vid_target_texture(flares->target[flares->current]) : NULL;
+    result->previous = flares->previous_ready ? vid_target_texture(flares->target[flares->previous]) : NULL;
+    return 1;
+}
+
+sint32 hd_flares_resolve(HD_FLARES *flares, const HD_FLARES_FRAME *frame, HD_FLARES_RESULT *result)
+{
+    if (!hd_flares_read(flares, result))
+        return 0;
+    if (flares->config.mode == HD_FLARES_PASSTHROUGH)
+        return 1;
+    if (!frame || frame_active || flares->pending)
+        return 0;
+    if (frame->hold || (flares->ready && frame->stamp == flares->stamp))
+        return 1;
+    if (frame->uniform_vectors > VID_UNIFORM_VECTORS || (frame->uniform_vectors && !frame->uniforms))
+        return 0;
+    VID_TEXTURE *output = vid_target_texture(flares->target[flares->spare]);
+    if (frame->texture && (frame->texture->released || frame->texture == output))
+        return 0;
+    for (uint32 index = 0; index < VID_AUX_TEXTURES; ++index)
+    {
+        if (index != flares->config.history_aux && frame->aux[index] && (frame->aux[index]->released || frame->aux[index] == output))
+            return 0;
+    }
+    VID_MATERIAL_DATA *data = vid_mat_data(flares->material);
+    data->texture = frame->texture;
+    memcpy(data->aux, frame->aux, sizeof(data->aux));
+    data->aux[flares->config.history_aux] = result->current;
+    memcpy(data->params, frame->params, sizeof(data->params));
+    vid_mat_commit(flares->material);
+    if (!vid_begin(0, 0, 0))
+        return 0;
+    if (!vid_target_select_offscreen_size(flares->target[flares->spare], flares->config.width, flares->config.height))
+    {
+        vid_cancel();
+        return 0;
+    }
+    vid_viewport((VID_RECT){0, 0, (sint32)flares->config.width, (sint32)flares->config.height});
+    vid_uniforms(frame->uniforms, frame->uniform_vectors);
+    vid_pass(flares->material);
+    if (!vid_submit(flares->triangle, NULL, 0, 3))
+    {
+        vid_cancel();
+        return 0;
+    }
+    if (!vid_end())
+        return 0;
+    flares->pending = 1;
+    flares->pending_stamp = frame->stamp;
+    result->previous = result->current;
+    result->previous_ready = result->ready;
+    result->current = output;
+    result->ready = result->updated = 1;
+    return 1;
+}
+
+void hd_flares_finish(HD_FLARES *flares, sint32 accepted)
+{
+    if (!flares || !flares->pending)
+        return;
+    if (accepted)
+    {
+        uint32 spare = flares->previous;
+        flares->previous = flares->current;
+        flares->current = flares->spare;
+        flares->spare = spare;
+        flares->previous_ready = flares->ready;
+        flares->ready = 1;
+        flares->stamp = flares->pending_stamp;
+    }
+    flares->pending = 0;
+}
+
+static sint32 vid_sample_attachment(VID_SAMPLE *sample, float x, float y, uint32 surface)
 {
     VID_DRAW *draw;
-    if (!frame_active || !sample || sample->released || !(x >= 0 && x < 1 && y >= 0 && y < 1))
+    if (!frame_active || !sample || sample->released || !(x >= 0 && x < 1 && y >= 0 && y < 1) || (surface && (!frame_target || !frame_target->surface_texture)))
         return 0;
     draw = draw_pool;
     if (draw)
@@ -2915,6 +3120,7 @@ sint32 vid_sample(VID_SAMPLE *sample, float x, float y)
     draw->sample = sample;
     draw->sample_x = x;
     draw->sample_y = y;
+    draw->sample_surface = surface;
     draw->viewport = frame_viewport;
     ++sample->refs;
     if (draw_tail)
@@ -2923,6 +3129,16 @@ sint32 vid_sample(VID_SAMPLE *sample, float x, float y)
         draw_head = draw;
     draw_tail = draw;
     return 1;
+}
+
+sint32 vid_sample(VID_SAMPLE *sample, float x, float y)
+{
+    return vid_sample_attachment(sample, x, y, 0);
+}
+
+sint32 vid_sample_surface(VID_SAMPLE *sample, float x, float y)
+{
+    return vid_sample_attachment(sample, x, y, 1);
 }
 
 void vid_fog(const VID_FOG *fog)
@@ -3021,6 +3237,10 @@ void vid_free(void)
 {
     VID_DRAW *draw;
     vid_cancel();
+    while (flare_owners)
+    {
+        hd_flares_free(flare_owners);
+    }
     while (targets)
         vid_target_free(targets);
     while (samples)
@@ -3063,7 +3283,6 @@ sint32 vid_blit(const uint32 *pixels, sint32 width, sint32 height, VID_RECT src)
     const uint8 corners[6] = {0, 1, 2, 2, 1, 3};
     if (!initialized || !pixels || width <= 0 || height <= 0 || src.x < 0 || src.y < 0 || src.w <= 0 || src.h <= 0 || src.w > width || src.h > height || src.x > width - src.w || src.y > height - src.h || (size_t)width > SIZE_MAX / 4 / height)
         return 0;
-    vid_allocation_failed = 0;
     vid_update_size(&client_width, &client_height);
     dst = vid_best_fit(client_width, client_height);
     if (!dst.w || !dst.h)
@@ -3119,8 +3338,6 @@ sint32 vid_blit(const uint32 *pixels, sint32 width, sint32 height, VID_RECT src)
     if (vid_blit_width != width || vid_blit_height != height)
     {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, vid_blit_pixels);
-        if (glGetError() != GL_NO_ERROR)
-            return 0;
         vid_blit_width = width;
         vid_blit_height = height;
     }

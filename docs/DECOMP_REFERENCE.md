@@ -118,7 +118,7 @@ Full-pass allocation/integration is owned by [DECOMP.md](DECOMP.md).
 
 ### Audit registration
 
-Register/rebind reviewed audits with `python -B [XPORT_ROOT]/tools/register_decomp.py --project PROJECT_ROOT AUDIT.json [AUDIT.json ...]`; repeat `--address 0xADDRESS` to select entries. It accepts single-function documents or a `functions` array, rejects incomplete audits and runs `project_context decompile` validation per selected function. It neither edits C nor performs MIPS semantic review.
+Register/rebind reviewed audits with `python -B [XPORT_ROOT]/tools/register_decomp.py --project PROJECT_ROOT AUDIT.json [AUDIT.json ...]`; repeat `--address 0xADDRESS` to select entries. It accepts single-function documents or a `functions` array, rejects incomplete audits and runs `project_context decompile` validation per selected function. It neither edits C nor performs MIPS semantic review. Header maintenance uses `paths.declaration_header` (default `src/batch.h`); `--header PATH` overrides it for `--update-header`/`--remove-declaration`. The selected path must remain inside the project; audit identity/completeness checks are unchanged.
 
 ## 8. Translation presence and scoped verification
 

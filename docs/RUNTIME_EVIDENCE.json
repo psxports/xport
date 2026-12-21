@@ -711,6 +711,23 @@
       "notes": [
         "Vigilante8-xport/status/bugfixes.json sqrt-unsigned-square-prefix-read; plan native_sqrt_unsigned32:1104B complete relevant originals reviewed,192positive coefficients match original384B, signed core inverse preserved with literal0mode,806other SDK bodies unchanged,3game vector calls migrated. Static(-32768,-32768) witness oldlength8/newPsyQapprox46336. No train/wide-root acceptance or native execution; final compiler/signed/unsigned/GTE/vector/platform checks pending."
       ]
+    },
+    "Fullscreen movie clock hand-off": {
+      "kind": "Native platform timing boundary repair; no original SDK equivalence claim",
+      "notes": [
+        "psx_native_vblank_rebase resets fallback host anchor/fraction before fullscreen source open; first fallback poll clears stale Web pending fields. No VBlank counter/callback/provider/display reset or rate clamp.",
+        "Actual SF WebNewGame reproduction consumed2017.7ms PCM duringfirst500ms before correction; corrected Release first10sec consumes10013.8ms PCM, medianframe66.6ms.",
+        "9shared native-timing/FM VtestsPASS including counter-preserving Web backlog reset; nativeDebug/Release x86/x64 game scenarios and WebRelease normalNewGame/turn/fire PASS. Muted; no human audible acceptance.",
+        "Consumer evidence: SyphonFilter-xport/status/refactoring/plan.json#families.terrain_state.native_portability.web_user_regressions and status/bugfixes.json#sf-fmv-clock-handoff. Shared source owner remains psx.c/xport_fmv.c; other consumers were not exercised."
+      ]
+    },
+    "Native XCRT HD math compiler boundaries": {
+      "kind": "Host ABI/math integration; separate from gameplay/device semantics",
+      "notes": [
+        "RoadRashJailbreak-xport/status/enhance/final-check.json records Release x86/x64 and Web scopes; the game required remainderf plus x86 __ftol2_sse and __libm_sse2_atan_precise, and x64 atanf",
+        "Full x86/x64 no-CRT fixtures pass in RoadRashJailbreak-xport/_build/enhance-xcrt-x86/report.json and enhance-xcrt-x64/report.json: UCRT value comparisons and x86 conversion/rounding ABI; native Release menu/race/pause toggles exit0",
+        "Game human acceptance, audible output, exhaustive scene coverage and hardware performance remain unverified; Web actual WASM/SwiftShader checks do not certify hardware performance"
+      ]
     }
   }
 }

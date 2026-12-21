@@ -20,7 +20,30 @@ PACKAGE_READ_BYTES = 256 * 1024
 VIDEO_CHUNK_BYTES = 256 * 1024
 
 
-def compressed_packages(startup, remaining):
+def archive_exclusions(files, excluded, spec):
+    """validate named byte ranges against a reviewed archive before packaging"""
+    spans = {}
+    for name, archive in spec.items():
+        target, = exclusion_patterns([name])
+        matches = [(source, size) for source, path, size in files if path.as_posix().lower() == target]
+        if len(matches) != 1 or target in spans:
+            raise ValueError('Expected one archive: ' + name)
+        source, size = matches[0]
+        if file_digest(source) != archive['sha256']:
+            raise ValueError('Unexpected archive identity: ' + name)
+        ranges = []
+        for entry, (offset, length) in archive['entries'].items():
+            path = target + '/' + entry.lower()
+            if path not in excluded:
+                raise ValueError('Missing explicit exclusion: ' + path)
+            if type(offset) != int or type(length) != int or offset < 0 or length <= 0 or offset + length > size:
+                raise ValueError('Invalid archive range: ' + path)
+            ranges.append((offset, offset + length))
+        spans[target] = sorted(ranges)
+    return spans
+
+
+def compressed_packages(startup, remaining, spans=None):
     """keep collected packages separate and bound gzip and decoded sizes"""
     compressor = zlib.compressobj(9, zlib.DEFLATED, 31)
     compressed = bytearray()
@@ -45,6 +68,7 @@ def compressed_packages(startup, remaining):
             compressed, group, used = bytearray(), [], 0
             index += 1
         for source, target, size in items:
+            holes = (spans or {}).get(target.as_posix().lower(), ())
             if size == 0:
                 group.append((source, target, 0, 0))
                 continue
@@ -62,6 +86,11 @@ def compressed_packages(startup, remaining):
                     block = stream.read(capacity)
                     if len(block) != capacity:
                         raise ValueError('Short package source read: '+str(source))
+                    for start, end in holes:
+                        first = max(start - offset, 0)
+                        last = min(end - offset, capacity)
+                        if first < last:
+                            block = block[:first] + bytes(last - first) + block[last:]
                     trial, encoded, final_size = candidate(block)
                     length = len(block)
                     full = final_size > PACKAGE_LIMIT
@@ -294,6 +323,7 @@ def main():
     parser.add_argument("--index-template", required=True, type=Path)
     parser.add_argument("--extra-file", nargs=2, action="append", default=[], metavar=("SOURCE", "TARGET"))
     parser.add_argument("--exclude", action="append", default=[], metavar="VIRTUAL_PATH_GLOB")
+    parser.add_argument("--archive-exclusions", type=Path)
     parser.add_argument("--include-str", action="append", default=[], metavar="VIRTUAL_PATH_GLOB")
     args = parser.parse_args()
 
@@ -309,8 +339,8 @@ def build_lazy(args, output):
     players = player_count(config)
     excluded = exclusion_patterns(getattr(args, 'exclude', []))
     videos, video_outputs = prepared_videos(project)
-    excluded += [key.lower() for key in videos]
     included_str = exclusion_patterns(getattr(args, 'include_str', []))
+    excluded += [key.lower() for key in videos if not is_excluded(Path(key), included_str)]
     files = collect_files(project, included_str)
     for source_text, target_text in getattr(args, 'extra_file', []):
         source = Path(source_text).resolve()
@@ -324,6 +354,8 @@ def build_lazy(args, output):
         files.append((source, target, source.stat().st_size))
     known = {item[1].as_posix().lower(): item for item in files}
     files = [item for item in files if not is_excluded(item[1], excluded)]
+    spec = getattr(args, 'archive_exclusions', None)
+    spans = archive_exclusions(files, excluded, json.loads(spec.read_text(encoding='utf-8'))) if spec else {}
     startup = []
     log = project / 'src/platform/web/collect.log'
     if log.exists():
@@ -352,7 +384,7 @@ def build_lazy(args, output):
     manifest = {'name': args.short_name, 'packages': [], 'files': {}, 'music': {}, 'voice': {},
                 'startupPackages': [0],
                 'startupFiles': [target.as_posix() for _, target, _ in startup]}
-    for index, (group, data) in enumerate(compressed_packages(startup, remaining)):
+    for index, (group, data) in enumerate(compressed_packages(startup, remaining, spans)):
         payload_offset = 0
         for source, target, offset, length in group:
             entry = manifest['files'].setdefault(target.as_posix(), {'size': source.stat().st_size, 'parts': []})

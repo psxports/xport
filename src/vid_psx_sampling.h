@@ -32,6 +32,13 @@
     "vec4 d=vidPsxTap(base+ivec2(1,1),tpage,clut,region,repeatAxes,stpClass,zeroOpaque);\n" \
     "vec4 color=mix(mix(a,b,f.x),mix(c,d,f.x),f.y);\n" \
     "return color.a>0.0?vec4(color.rgb/color.a,1.0):vec4(0.0);}\n" \
+    "vec3 vidPsxFilterAdditive(vec2 uv,uint tpage,uint clut,ivec4 region,uint repeatAxes,uint stpClass){\n" \
+    "vec2 p=uv-0.5;ivec2 base=ivec2(floor(p));vec2 f=fract(p);\n" \
+    "vec3 a=vidPsxTap(base,tpage,clut,region,repeatAxes,stpClass,false).rgb;\n" \
+    "vec3 b=vidPsxTap(base+ivec2(1,0),tpage,clut,region,repeatAxes,stpClass,false).rgb;\n" \
+    "vec3 c=vidPsxTap(base+ivec2(0,1),tpage,clut,region,repeatAxes,stpClass,false).rgb;\n" \
+    "vec3 d=vidPsxTap(base+ivec2(1,1),tpage,clut,region,repeatAxes,stpClass,false).rgb;\n" \
+    "return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}\n" \
     "vec4 vidPsxSample(vec2 uv,uint tpage,uint clut,ivec4 region,uint repeatAxes,uint stpClass,bool filtered,bool zeroOpaque,out uint nearestWord){\n" \
     "nearestWord=VID_PSX_DECODE(tpage,clut,VID_PSX_ADDRESS(ivec2(floor(uv)),region,repeatAxes));\n" \
     "vec4 color=vidPsxColor(nearestWord,stpClass,zeroOpaque);\n" \
