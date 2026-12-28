@@ -1,6 +1,12 @@
 #ifndef VID_PSX_SAMPLING_H
 #define VID_PSX_SAMPLING_H
 
+#if defined(XPORT_VRAM_HEIGHT) && XPORT_VRAM_HEIGHT == 1024
+    #define VID_PSX_TEXTURE_Y_MASK "1023"
+#else
+    #define VID_PSX_TEXTURE_Y_MASK "511"
+#endif
+
 // The shader supplies vidPsxWord for its exact VRAM transport
 #define VID_PSX_SAMPLING_GLSL \
     "\n#ifndef VID_PSX_ADDRESS\n#define VID_PSX_ADDRESS vidPsxAddress\n#endif\n" \
@@ -15,7 +21,7 @@
     "uint vidPsxDecode(uint tpage,uint clut,ivec2 pixel){\n" \
     "uvec2 uv=uvec2(pixel)&uvec2(255u);uint depth=(tpage>>7)&3u;\n" \
     "uint shift=depth==0u?2u:(depth==1u?1u:0u);\n" \
-    "uint word=vidPsxWord(ivec2(int((tpage&15u)*64u+(uv.x>>shift)),int(((tpage>>4)&1u)*256u+uv.y))&ivec2(1023,511));\n" \
+    "uint word=vidPsxWord(ivec2(int((tpage&15u)*64u+(uv.x>>shift)),int(((tpage>>4)&1u)*256u+((tpage>>11)&1u)*512u+uv.y))&ivec2(1023," VID_PSX_TEXTURE_Y_MASK "));\n" \
     "if(depth<2u){uint index=depth==0u?(word>>((uv.x&3u)*4u))&15u:(word>>((uv.x&1u)*8u))&255u;\n" \
     "word=vidPsxWord(ivec2(int((clut&63u)*16u+index),int(clut>>6))&ivec2(1023,511));}return word;}\n" \
     "vec4 vidPsxColor(uint word,uint stpClass,bool zeroOpaque){\n" \

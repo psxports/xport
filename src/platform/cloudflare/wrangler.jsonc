@@ -1,0 +1,13 @@
+{
+  "name": "xport-net",
+  "main": "directory.mjs",
+  "compatibility_date": "2026-10-13",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{"name": "DIRECTORIES", "class_name": "XportDirectory"}]
+  },
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["XportDirectory"]}],
+  "vars": {"GAMES": "v8"},
+  "observability": {"enabled": false}
+}

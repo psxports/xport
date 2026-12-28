@@ -76,6 +76,25 @@ static uint64 transfer_deadline;
 static sint32 transfer_pending;
 static XportDeviceOperation transfer_operation;
 static void spu_irq_check_range(uint32 address, uint32 bytes);
+static uint32 spu_reverb_heap_boundary(uint32 units);
+
+static uint32 spu_transfer_address(const SpuTransferBinding *binding)
+{
+    return binding->native_address_units ? *binding->native_address_units : *binding->address_units;
+}
+
+static void spu_transfer_set_address(const SpuTransferBinding *binding, uint32 units)
+{
+    if (binding->native_address_units)
+        *binding->native_address_units = units & ((SPU_RAM_SIZE >> 3) - 1u);
+    else
+        *binding->address_units = (uint16)units;
+}
+
+static uint32 spu_reverb_base_address(uint32 units)
+{
+    return SPU_RAM_SIZE - 0x80000u + ((units << 3) & 0x7fffeu);
+}
 
 static void cd_notify_command(uint8 command);
 static void cd_record_stream_command_locked(uint8 command);
@@ -110,7 +129,7 @@ sint32 spu_bind_transfer(const SpuTransferBinding *binding)
     memset(&transfer_operation, 0, sizeof(transfer_operation));
     if (!binding)
         return 1;
-    if (!binding->requested_mode || !binding->normalized_mode || !binding->address_units || !binding->completion || ((binding->completion_callback != NULL) == (binding->native_completion_callback != NULL)) || !binding->source_address || !binding->dma_blocks || binding->address_shift > 31u || (binding->address_rounding_enabled && !binding->address_rounding_unit) || !binding->block_bytes || !binding->ticks_per_block || !binding->clock || !binding->wait_until || !binding->complete_event || !binding->guest_address)
+    if (!binding->requested_mode || !binding->normalized_mode || ((binding->address_units != NULL) == (binding->native_address_units != NULL)) || !binding->completion || ((binding->completion_callback != NULL) == (binding->native_completion_callback != NULL)) || !binding->source_address || !binding->dma_blocks || binding->address_shift > 31u || (binding->address_rounding_enabled && !binding->address_rounding_unit) || !binding->block_bytes || !binding->ticks_per_block || !binding->clock || !binding->wait_until || !binding->complete_event || !binding->guest_address)
     {
         transfer_failed = 1;
         return 0;
@@ -236,17 +255,18 @@ uint32 SpuSetTransferStartAddr(uint32 address)
         transfer_failed = 1;
         return 0;
     }
-    if (address - 0x1010u > 0x7efe8u)
+    if (address - 0x1010u > (native_transfer_binding == SPU_TRANSFER_NATIVE ? SPU_RAM_SIZE - 0x1018u : 0x7efe8u))
         return 0;
     if (transfer.address_rounding_enabled && address % transfer.address_rounding_unit)
         aligned = (address + transfer.address_rounding_unit) & ~transfer.address_alignment_mask;
     units = aligned >> transfer.address_shift;
     xport_audio_lock();
-    *transfer.address_units = (uint16)units;
-    transfer_byte_address = (uint32)(uint16)units << transfer.address_shift;
+    spu_transfer_set_address(&transfer, units);
+    units = spu_transfer_address(&transfer);
+    transfer_byte_address = units << transfer.address_shift;
     spu_irq_check_range(transfer_byte_address, 2);
     xport_audio_unlock();
-    return (uint32)(uint16)units << transfer.address_shift;
+    return units << transfer.address_shift;
 }
 
 static sint32 spu_upload_wrapped(uint32 addr, const void *src, uint32 size)
@@ -294,7 +314,7 @@ static uint32 spu_write_source_span(const void *source, uint32 byte_count, sint3
     }
     rounded = *transfer.normalized_mode == 1u ? (byte_count + 1u) & ~1u : blocks * transfer.block_bytes;
     if (native_transfer_binding)
-        transfer_byte_address = (uint32)*transfer.address_units << transfer.address_shift;
+        transfer_byte_address = spu_transfer_address(&transfer) << transfer.address_shift;
     guest = transfer.guest_address(transfer.context, source);
     host_source = allow_host && native_transfer_binding && !guest;
     if (xport_device_trace_enabled())
@@ -675,7 +695,7 @@ static sint32 spu_reverb_work_occupied(uint32 units)
     uint32 i, boundary;
     if (!heap.entries)
         return 0;
-    boundary = units << heap.address_shift;
+    boundary = spu_reverb_heap_boundary(units);
     for (i = 0u; i < heap.capacity; ++i)
     {
         uint32 address = heap.entries[2u * i];
@@ -736,16 +756,21 @@ static const sint16 spu_gaussian[512] = {
     15948, 16041, 16133, 16226, 16317, 16409, 16500, 16592, 16682, 16773, 16863, 16953, 17042, 17131, 17220, 17308, 17396, 17484, 17571, 17658, 17744, 17830, 17916, 18001, 18086, 18170, 18254, 18337, 18420, 18502, 18584, 18665, 18746, 18826, 18905, 18985, 19063, 19141, 19219, 19295, 19372, 19447, 19522, 19597, 19671, 19744, 19816, 19888, 19959, 20030, 20100, 20169, 20238, 20306, 20373, 20439, 20505, 20570, 20634, 20698, 20760, 20822, 20884, 20944, 21004, 21063, 21121, 21178, 21235, 21290, 21345, 21399, 21452, 21505, 21556, 21607, 21657, 21706, 21754, 21801, 21848, 21893, 21938, 21982, 22025, 22066, 22107, 22148, 22187, 22225, 22262, 22299, 22334, 22369, 22402, 22435, 22467, 22498, 22527, 22556, 22584, 22611, 22637, 22662, 22686, 22709, 22731, 22752, 22772, 22791, 22809, 22826, 22842, 22857, 22872, 22885, 22897, 22908, 22918, 22927, 22935, 22942, 22948, 22953, 22957, 22960, 22962, 22963,
 };
 
-/* Types. */
+#if SPU_RAM_SIZE > 0x80000u
+typedef uint32 SPU_VOICE_ADDRESS;
+#else
+typedef uint16 SPU_VOICE_ADDRESS;
+#endif
+
 typedef struct SPU_VOICE_REGISTERS
 {
     sint16 volume_left;
     sint16 volume_right;
     uint16 pitch;
-    uint16 start_address;
+    SPU_VOICE_ADDRESS start_address;
     uint16 adsr1;
     uint16 adsr2;
-    uint16 repeat_address;
+    SPU_VOICE_ADDRESS repeat_address;
 } SPU_VOICE_REGISTERS;
 
 typedef struct SPU_VOICE
@@ -902,6 +927,14 @@ sint32 spu_load_handoff_file(const char *path)
 }
 
 /* Latch RAM IRQs without entering game code on the mixer thread */
+static uint32 spu_reverb_heap_boundary(uint32 units)
+{
+    uint32 base = units << heap.address_shift;
+    if (heap.last_index == &spu.heap_last_idx)
+        base += SPU_RAM_SIZE - 0x80000u;
+    return base;
+}
+
 static void spu_irq_check_range(uint32 address, uint32 bytes)
 {
     uint32 target = (uint32)spu.irq_address << 3;
@@ -935,7 +968,7 @@ void spu_dispatch_pending_irq(void)
 
 static void spu_reverb_reset_cursor(void)
 {
-    spu.reverb_base = (reverb_control.work_address << 3) & (SPU_RAM_SIZE - 2u);
+    spu.reverb_base = spu_reverb_base_address(reverb_control.work_address);
     spu.reverb_cursor = 0u;
 }
 
@@ -1565,7 +1598,7 @@ static sint32 spu_mmio_read16(uint32 physical_address, uint16 *value)
                 *value = state->registers.pitch;
                 break;
             case 3:
-                *value = state->registers.start_address;
+                *value = (uint16)state->registers.start_address;
                 break;
             case 4:
                 *value = state->registers.adsr1;
@@ -1577,7 +1610,7 @@ static sint32 spu_mmio_read16(uint32 physical_address, uint16 *value)
                 *value = state->envelope;
                 break;
             case 7:
-                *value = state->registers.repeat_address;
+                *value = (uint16)state->registers.repeat_address;
                 break;
             default:
                 return 0;
@@ -2448,7 +2481,7 @@ sint16 spu_vab_trans_body_partly_native(const uint8 *body, uint32 body_bytes, si
     {
         abort();
     }
-    spu_native_transfer_state->address_units = (uint16)_spu_FsetRXXa(-1, start + count);
+    spu_native_transfer_state->address_units = (_spu_FsetRXXa(-2, start + count) >> 3) & ((SPU_RAM_SIZE >> 3) - 1u);
     if (!spu_native_transfer_state->completion_callback)
         spu_native_transfer_state->completion = 0;
     libsnd.vab_partial_remaining -= count;
@@ -3304,7 +3337,7 @@ static sint16 start_voice(sint16 voice, sint16 bank, sint16 program, sint16 tone
     registers.volume_left = compose_volume(left, right, libsnd.banks[bank].header.master_volume, program_entry, tone, 1);
     registers.volume_right = compose_volume(left, right, libsnd.banks[bank].header.master_volume, program_entry, tone, 0);
     registers.pitch = note_to_pitch(note, (uint16)fine, tone);
-    registers.start_address = (uint16)(sample_address >> 3);
+    registers.start_address = (sample_address >> 3) & ((SPU_RAM_SIZE >> 3) - 1u);
     registers.repeat_address = registers.start_address;
     registers.adsr1 = tone->adsr1;
     registers.adsr2 = tone->adsr2;
@@ -3835,7 +3868,7 @@ static void spu_init_native_transfer(void)
     state->address_units = 0x200u;
     binding.requested_mode = &state->requested_mode;
     binding.normalized_mode = &state->normalized_mode;
-    binding.address_units = &state->address_units;
+    binding.native_address_units = &state->address_units;
     binding.completion = &state->completion;
     binding.native_completion_callback = &state->completion_callback;
     binding.source_address = &state->source_address;
@@ -3878,7 +3911,7 @@ static void spu_reset_write_by_io(const uint8 *source, uint32 bytes, sint32 nati
     uint32 port = SPU_REGISTER_BASE;
     uint32 original_status = spu_reset_read(port + 430, native) & 0x7FF;
     uint32 chunk, written, count, status;
-    spu_reset_write(port + 422, spu.transfer.address_units, native);
+    spu_reset_write(port + 422, (uint16)spu.transfer.address_units, native);
     while (bytes != 0)
     {
         chunk = bytes < 65 ? bytes : 64;
@@ -4056,9 +4089,9 @@ void SpuSetVoiceAttr(const SpuVoiceAttr *attr)
         if (!attr->mask || (attr->mask & SPU_VOICE_NOTE))
             registers.pitch = _spu_note2pitch(spu.sample_notes[voice] >> 8, spu.sample_notes[voice] & 255, attr->note >> 8, attr->note & 255);
         if (!attr->mask || (attr->mask & SPU_VOICE_WDSA))
-            registers.start_address = _spu_FsetRXXa(-1, attr->addr);
+            registers.start_address = (_spu_FsetRXXa(-2, attr->addr) >> 3) & ((SPU_RAM_SIZE >> 3) - 1u);
         if (!attr->mask || (attr->mask & SPU_VOICE_LSAX))
-            registers.repeat_address = _spu_FsetRXXa(-1, attr->loop_addr);
+            registers.repeat_address = (_spu_FsetRXXa(-2, attr->loop_addr) >> 3) & ((SPU_RAM_SIZE >> 3) - 1u);
         if (!attr->mask || (attr->mask & SPU_VOICE_ADSR_ADSR1))
             registers.adsr1 = attr->adsr1;
         if (!attr->mask || (attr->mask & SPU_VOICE_ADSR_ADSR2))
@@ -4459,7 +4492,7 @@ static sint32 spu_clear_reverb_region(uint32 begin, uint32 length, const void *s
     uint32 normalized, callback, guest;
     PsxInterruptCallback native_callback;
     sint32 result = 0;
-    if (!source || !binding || !binding->normalized_mode || ((binding->completion_callback != NULL) == (binding->native_completion_callback != NULL)) || !binding->address_units || !binding->source_address || !binding->dma_blocks || binding->address_shift > 3u || binding->block_bytes != 64u || ((binding->clock != NULL) != (binding->wait_until != NULL)) || (binding->clock && !binding->ticks_per_block) || !binding->complete_event)
+    if (!source || !binding || !binding->normalized_mode || ((binding->completion_callback != NULL) == (binding->native_completion_callback != NULL)) || ((binding->address_units != NULL) == (binding->native_address_units != NULL)) || !binding->source_address || !binding->dma_blocks || binding->address_shift > 3u || binding->block_bytes != 64u || ((binding->clock != NULL) != (binding->wait_until != NULL)) || (binding->clock && !binding->ticks_per_block) || !binding->complete_event)
         return -1;
     guest = binding->guest_address ? binding->guest_address(binding->context, source) : xport_guest_buffer_address((void *)source, 1024);
     normalized = *binding->normalized_mode;
@@ -4478,7 +4511,7 @@ static sint32 spu_clear_reverb_region(uint32 begin, uint32 length, const void *s
         uint32 rounded = blocks << 6;
         uint64 deadline;
         XportDeviceOperation operation = {0};
-        *binding->address_units = (uint16)(begin >> binding->address_shift);
+        spu_transfer_set_address(binding, begin >> binding->address_shift);
         if (direction)
             *direction = 0u;
         *binding->source_address = guest;
@@ -4530,7 +4563,7 @@ static sint32 spu_clear_reverb_region(uint32 begin, uint32 length, const void *s
 sint32 spu_clear_reverb_transfer(sint32 mode, const void *source, const SpuTransferBinding *binding, uint32 *direction)
 {
     uint32 units;
-    if ((uint32)mode >= 10u || !source || !binding || !binding->normalized_mode || ((binding->completion_callback != NULL) == (binding->native_completion_callback != NULL)) || !binding->address_units || !binding->source_address || !binding->dma_blocks || binding->address_shift > 3u || binding->block_bytes != 64u || ((binding->clock != NULL) != (binding->wait_until != NULL)) || (binding->clock && !binding->ticks_per_block) || !binding->complete_event)
+    if ((uint32)mode >= 10u || !source || !binding || !binding->normalized_mode || ((binding->completion_callback != NULL) == (binding->native_completion_callback != NULL)) || ((binding->address_units != NULL) == (binding->native_address_units != NULL)) || !binding->source_address || !binding->dma_blocks || binding->address_shift > 3u || binding->block_bytes != 64u || ((binding->clock != NULL) != (binding->wait_until != NULL)) || (binding->clock && !binding->ticks_per_block) || !binding->complete_event)
         return -1;
     xport_audio_lock();
     units = reverb_preset_work[mode];
@@ -4544,7 +4577,7 @@ sint32 spu_clear_reverb_transfer(sint32 mode, const void *source, const SpuTrans
     xport_audio_unlock();
     if (units > 0x10000u)
         return -1;
-    return spu_clear_reverb_region(units << binding->address_shift, (0x10000u - units) << binding->address_shift, source, binding, direction);
+    return spu_clear_reverb_region((units << binding->address_shift) + (binding->native_address_units ? SPU_RAM_SIZE - 0x80000u : 0u), (0x10000u - units) << binding->address_shift, source, binding, direction);
 }
 
 sint32 spu_clear_reverb_guest(const SpuNativeTransferGuestBinding *guest, uint32 begin, uint32 bytes, uint32 source, uint32 direction)
@@ -5573,7 +5606,7 @@ void SpuSetVoiceStartAddr(sint32 voice, uint32 start_address)
 {
     xport_audio_lock();
     if (spu.initialized && voice >= 0 && voice < SPU_VOICE_COUNT)
-        spu.voices[voice].registers.start_address = (uint16)(start_address >> 3);
+        spu.voices[voice].registers.start_address = (start_address >> 3) & ((SPU_RAM_SIZE >> 3) - 1u);
     xport_audio_unlock();
 }
 
@@ -5582,7 +5615,7 @@ void SpuSetVoiceLoopStartAddr(sint32 voice, uint32 loop_start_address)
     xport_audio_lock();
     if (spu.initialized && voice >= 0 && voice < SPU_VOICE_COUNT)
     {
-        spu.voices[voice].registers.repeat_address = (uint16)(loop_start_address >> 3);
+        spu.voices[voice].registers.repeat_address = (loop_start_address >> 3) & ((SPU_RAM_SIZE >> 3) - 1u);
         spu.voices[voice].repeat_address = loop_start_address;
     }
     xport_audio_unlock();
@@ -5720,7 +5753,7 @@ static void decode_voice_block(SPU_VOICE *voice)
     voice->block_flags = block[1];
     if ((block[1] & 4) && !voice->ignore_loop_address)
     {
-        voice->registers.repeat_address = (uint16)(voice->current_address >> 3);
+        voice->registers.repeat_address = voice->current_address >> 3;
         voice->repeat_address = voice->current_address;
     }
     voice->decoded_valid = 1;
@@ -6162,6 +6195,12 @@ sint32 xport_vag_read(XportVagStream *stream, uint8 *left, uint8 *right, uint32 
             memcpy((channel ? right : left) + i * 16, stream->data + 64 + ((stream->position + i) * stream->info.channels + channel) * 16, 16);
     stream->position += blocks;
     return (sint32)blocks;
+}
+
+void xport_vag_rewind(XportVagStream *stream)
+{
+    if (stream)
+        stream->position = 0;
 }
 
 void xport_vag_close(XportVagStream *stream)
@@ -7148,7 +7187,7 @@ static const sint16 spu_reverb_fir[39] = {-1, 0, 2, 0, -10, 0, 35, 0, -103, 0, 2
 
 static uint32 spu_reverb_address(sint32 offset)
 {
-    uint32 base = (reverb_control.work_address << 3) & (SPU_RAM_SIZE - 2u);
+    uint32 base = spu_reverb_base_address(reverb_control.work_address);
     uint32 length = SPU_RAM_SIZE - base;
     sint64 relative = (sint64)spu.reverb_cursor + offset;
     relative %= length;
@@ -7247,7 +7286,7 @@ static void spu_reverb_network(const sint32 input[2], sint32 output[2])
 
 static void spu_reverb_frame(sint32 left, sint32 right, sint32 *wet_left, sint32 *wet_right)
 {
-    uint32 base = (reverb_control.work_address << 3) & (SPU_RAM_SIZE - 2u);
+    uint32 base = spu_reverb_base_address(reverb_control.work_address);
     uint32 channel;
     uint32 index;
     sint32 input[2];
@@ -7488,7 +7527,7 @@ static void spu_mix_voices(sint32 *interleaved_stereo, sint32 *sends, uint32 fra
                 }
                 if ((key_on & bit) == 0u)
                     continue;
-                voice->current_address = (uint32)(voice->registers.start_address & 0xfffeu) * 8u;
+                voice->current_address = (uint32)(voice->registers.start_address & ((SPU_RAM_SIZE >> 3) - 2u)) * 8u;
                 voice->repeat_address = (uint32)voice->registers.repeat_address * 8u;
                 voice->phase = 0;
                 voice->sample_position = 0;

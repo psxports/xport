@@ -372,8 +372,35 @@ void xport_set_function_key_handler(XportFunctionKeyHandler handler)
     function_key_handler = handler;
 }
 
+static void platform_text_changed(void)
+{
+    memset(platform_pad_buttons, 0, sizeof(platform_pad_buttons));
+    function_keys = 0;
+}
+
+#include "../text_input.h"
+
 static EM_BOOL key_event(sint32 type, const EmscriptenKeyboardEvent *event, void *user)
 {
+    if (platform_text_key(event->keyCode + (event->location < 4 ? event->location * 256u : 0u), type == EMSCRIPTEN_EVENT_KEYDOWN))
+    {
+        if (type == EMSCRIPTEN_EVENT_KEYDOWN && platform_text_active)
+        {
+            if (event->ctrlKey || event->altKey || event->metaKey)
+                return EM_FALSE;
+            if (!strcmp(event->key, "Backspace"))
+                platform_text_character('\b');
+            else if (!strcmp(event->key, "Enter"))
+                platform_text_character('\r');
+            else if (!strcmp(event->key, "Escape"))
+                platform_text_character(27);
+            else if (event->key[0] && event->key[1] == 0)
+                platform_text_character((uint8)event->key[0]);
+        }
+        return EM_TRUE;
+    }
+    if (type == EMSCRIPTEN_EVENT_KEYDOWN && !event->ctrlKey && !event->altKey && !event->metaKey && event->key[0] && event->key[1] == 0)
+        platform_text_character((uint8)event->key[0]);
     if (!event->altKey && !event->ctrlKey && event->code[0] == 'F' && function_key_handler != NULL)
     {
         char *end;
@@ -437,6 +464,7 @@ static EM_BOOL blur_event(sint32 type, const EmscriptenFocusEvent *event, void *
     (void)user;
     function_keys = 0;
     memset(platform_pad_buttons, 0, sizeof(platform_pad_buttons));
+    platform_text_blur();
     xport_input_rumble(0, 0, 0);
     xport_input_rumble(1, 0, 0);
     return EM_FALSE;
@@ -524,12 +552,14 @@ sint32 xport_input_init(void)
 
 sint32 xport_poll(void)
 {
+    memset(&xport_text, 0, sizeof(xport_text));
     // Frame waits already dispatch browser events without an extra clamped timer
     if (xport_frame() != platform_poll_field)
     {
         emscripten_sleep(0);
         platform_poll_field = xport_frame();
     }
+    platform_text_publish();
     return !platform_quit;
 }
 

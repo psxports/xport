@@ -1122,7 +1122,7 @@ sint32 ClearImage(PSX_RECT *rectangle, uint8 red, uint8 green, uint8 blue)
         xy = (uint16)rectangle->x | ((uint32)(uint16)rectangle->y << 16);
         size = (uint16)rectangle->w | ((uint32)(uint16)rectangle->h << 16);
         gpu_export_raster(&state);
-        mode = 0xe1000000u | ((state.draw_mode | active_draw_flags) & 0x7ffu);
+        mode = 0xe1000000u | ((state.draw_mode | active_draw_flags) & (GPU_TEXTURE_PAGE_MASK | 0x600u));
         if (((rectangle->x | rectangle->w) & 63) == 0)
         {
             packet[0] = 0x05ffffffu;
@@ -1855,7 +1855,7 @@ static sint32 raster_surface_x, raster_surface_y;
 
 static sint32 gpu_valid_raster(const GpuRasterState *state)
 {
-    return state && !(state->draw_mode & ~0x1ffu) && !(state->draw_flags & ~0x1e00u) && state->texture_window <= 0xfffffu && state->area[0] < VRAM_W && state->area[2] < VRAM_W && state->area[1] < VRAM_H && state->area[3] < VRAM_H && state->offset[0] >= -1024 && state->offset[0] <= 1023 && state->offset[1] >= -1024 && state->offset[1] <= 1023;
+    return state && !(state->draw_mode & ~GPU_TEXTURE_PAGE_MASK) && !(state->draw_flags & ~0x1e00u) && state->texture_window <= 0xfffffu && state->area[0] < VRAM_W && state->area[2] < VRAM_W && state->area[1] < VRAM_H && state->area[3] < VRAM_H && state->offset[0] >= -1024 && state->offset[0] <= 1023 && state->offset[1] >= -1024 && state->offset[1] <= 1023;
 }
 
 static void gpu_apply_raster(const GpuRasterState *state)
@@ -1898,7 +1898,7 @@ void gpu_export_raster(GpuRasterState *state)
 {
     if (!state)
         return;
-    state->draw_mode = active_tpage & 0x1ffu;
+    state->draw_mode = active_tpage & GPU_TEXTURE_PAGE_MASK;
     state->draw_flags = active_draw_flags | (gpu_port.mask << 11);
     state->texture_window = texture_window;
     state->area[0] = (uint32)(raster_clip_x0 + raster_surface_x);
@@ -1958,14 +1958,14 @@ static uint16 gpu_render_texture_word(const GpuRenderTextures *textures, uint32 
 static uint16 texel_indexed(sint32 u, sint32 v, uint16 tpage, uint16 clut, sint32 *transparent)
 {
     uint32 mode = (tpage >> 7) & 3u;
-    uint32 tx = (tpage & 15u) * 64u, ty = ((tpage >> 4) & 1u) * 256u;
+    uint32 tx = (tpage & 15u) * 64u, ty = gpu_texture_page_y(tpage);
     uint32 cx = (clut & 63u) * 16u, cy = (clut >> 6) & 511u;
     uint32 mask_x = (texture_window & 31u) * 8u, mask_y = ((texture_window >> 5) & 31u) * 8u;
     uint32 offset_x = ((texture_window >> 10) & 31u) * 8u, offset_y = ((texture_window >> 15) & 31u) * 8u;
     uint32 x = (((uint32)u & ~mask_x) | (offset_x & mask_x)) & 255u;
     uint32 y = (((uint32)v & ~mask_y) | (offset_y & mask_y)) & 255u;
     uint32 shift = mode < 2u ? 2u - mode : 0u;
-    uint32 word_x = (tx + (x >> shift)) & 1023u, word_y = (ty + y) & 511u;
+    uint32 word_x = (tx + (x >> shift)) & 1023u, word_y = (ty + y) & (GPU_VRAM_HEIGHT - 1u);
     const GpuRenderTextures *textures = render_texture_source;
     uint16 color = textures ? gpu_render_texture_word(textures, word_x, word_y) : VRAM[word_y * VRAM_W + word_x];
     if (mode < 2u)
@@ -2897,7 +2897,7 @@ static sint32 gpu_render_list_in_bounds(const GpuRenderList *list, const uint32 
     uint16 clut = (uint16)read_s16_le_at(bytes, 14);
     uint32 depth = (page >> 7) & 3u;
     const PSX_RECT *source = &list->protected_source;
-    if (gpu_render_source_overlaps(source, (page & 15u) * 64, (page & 16u) * 16, 64 << (depth > 2 ? 2 : depth), 256))
+    if (gpu_render_source_overlaps(source, (page & 15u) * 64, gpu_texture_page_y(page), 64 << (depth > 2 ? 2 : depth), 256))
         return 0;
     return depth >= 2 || !gpu_render_source_overlaps(source, (clut & 63u) * 16, (clut >> 6) & 511u, depth ? 256 : 16, 1);
 }

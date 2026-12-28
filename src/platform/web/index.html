@@ -570,7 +570,7 @@
 
     document.getElementById('fullscreen').addEventListener('click', toggleFullscreen);
     addEventListener('keydown', event => {
-      if (event.code === 'KeyF' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.repeat) {
+      if (!event.defaultPrevented && event.code === 'KeyF' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.repeat) {
         event.preventDefault();
         toggleFullscreen();
       }

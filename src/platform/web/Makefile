@@ -9,6 +9,12 @@ WEB_PACKAGER := $(XPORT_ROOT)/tools/web_packager.py
 WEB_OUTPUT_PERMISSIONS := $(XPORT_ROOT)/tools/web_output_permissions.py
 WEB_PACKAGER_FLAGS ?=
 WEB_EXCLUDE_FILES ?=
+USE_NET ?= 0
+ifneq ($(USE_NET),0)
+ifneq ($(USE_NET),1)
+$(error USE_NET must be 0 or 1)
+endif
+endif
 DIST_DIR ?= ../../../../.github/site/$(SHORT_NAME)
 OUTPUT := $(DIST_DIR)/xport-runtime.js
 
@@ -28,10 +34,17 @@ XPORT_SOURCES := \
 	$(XPORT_ROOT)/src/psx_stream.c \
 	$(XPORT_ROOT)/src/xport_fmv.c \
 	$(XPORT_ROOT)/src/xport_trace.c
+ifeq ($(USE_NET),1)
+XPORT_SOURCES += $(XPORT_ROOT)/src/net.c $(XPORT_ROOT)/src/net_directory.c $(XPORT_ROOT)/src/net_lan.c
+endif
 APP_EXCLUDE_SOURCES ?=
 SOURCES := $(filter-out $(APP_EXCLUDE_SOURCES),$(XPORT_SOURCES) $(APP_SOURCES))
 CXX_SOURCES := $(filter %.cpp %.cc %.cxx,$(SOURCES))
-OBJ_DIR := ../../../_build/web/$(CONFIG)
+OBJ_DIR := ../../../_build/web/$(CONFIG)/net$(USE_NET)
+WEB_BUILD_SELECTION := ../../../_build/web/active-configuration
+ifneq ($(strip $(file <$(WEB_BUILD_SELECTION))),$(CONFIG) USE_NET=$(USE_NET))
+.PHONY: $(OUTPUT)
+endif
 LINK_RESPONSE := $(OBJ_DIR)/link.rsp
 object_for = $(OBJ_DIR)/$(subst :,_,$(subst /,_,$(basename $(1)))).o
 dep_for = $(patsubst %.o,%.d,$(call object_for,$(1)))
@@ -52,8 +65,14 @@ RELEASE_BUILD_FLAGS ?= -O3 -DNDEBUG -flto
 COMMON_FLAGS += -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-ignored-attributes -Wno-incompatible-library-redeclaration
 COMMON_FLAGS += -DAP_WEB=1 -DGAPI_OGL -DXPORT_NATIVE -I$(PROJECT_ROOT)/src -I$(XPORT_ROOT)/src $(APP_DEFINES)
 COMMON_FLAGS += -DSHORT_NAME=\"$(SHORT_NAME)\"
+COMMON_FLAGS += -DUSE_NET=$(USE_NET)
 LINK_FLAGS := -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sASYNCIFY -sASYNCIFY_STACK_SIZE=$(ASYNCIFY_STACK_SIZE) -sSTACK_OVERFLOW_CHECK=2 -fno-exceptions -sEMULATE_FUNCTION_POINTER_CASTS -sALLOW_MEMORY_GROWTH=1 -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -sENVIRONMENT=web
-LINK_FLAGS += -sEXPORTED_RUNTIME_METHODS=callMain,FS,addRunDependency,removeRunDependency
+WEB_RUNTIME_METHODS := callMain,FS,addRunDependency,removeRunDependency
+ifeq ($(USE_NET),1)
+WEB_RUNTIME_METHODS := $(WEB_RUNTIME_METHODS),UTF8ToString,stringToUTF8,lengthBytesUTF8
+LINK_FLAGS += -sEXPORTED_FUNCTIONS=_main,_malloc,_free
+endif
+LINK_FLAGS += -sEXPORTED_RUNTIME_METHODS=$(WEB_RUNTIME_METHODS)
 
 ifeq ($(CONFIG),Debug)
 BUILD_FLAGS := -O0 -gsource-map -D_DEBUG -sASSERTIONS=2
@@ -84,6 +103,7 @@ $(OUTPUT): $(OBJECTS) $(WEB_OUTPUT_PERMISSIONS) | $(DIST_DIR)
 	$(file >$(LINK_RESPONSE),$(OBJECTS))
 	$(if $(CXX_SOURCES),$(EMXX),$(EMCC)) $(COMMON_FLAGS) $(BUILD_FLAGS) $(LINK_FLAGS) $(APP_LINK_FLAGS) @$(LINK_RESPONSE) -o $(OUTPUT)
 	$(EMSDK_PYTHON) $(WEB_OUTPUT_PERMISSIONS) --runtime $(OUTPUT)
+	echo $(CONFIG) USE_NET=$(USE_NET) > $(WEB_BUILD_SELECTION)
 
 packages: $(OUTPUT) $(XPORT_WEB_DIR)/index.html | $(DIST_DIR)
 	$(EMSDK_PYTHON) $(WEB_PACKAGER) --project $(PROJECT_ROOT) --output $(DIST_DIR) --short-name $(SHORT_NAME) --full-name "$(FULL_NAME)" --index-template $(XPORT_WEB_DIR)/index.html $(foreach pattern,$(WEB_EXCLUDE_FILES),--exclude "$(pattern)") $(WEB_PACKAGER_FLAGS)

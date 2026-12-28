@@ -102,6 +102,14 @@ This does not close native SceneSection/graph ownership or runtime equivalence
 
 Existing original markers preserved;no synthetic game helper or runtime equivalence claim
 
+### Optional native SPU RAM capacity
+
+`XPORT_SPU_RAM_SIZE` selects `0x80000u` (default, 512 KB) or `0x100000u` (1 MB). Define it consistently for the consuming game and shared runtime. This is a native mixer extension; it does not widen physical PS1 registers, the guest transfer ABI, `_spu_FsetRXXa`, or LIBSND's halfword register cache.
+
+The internal native transfer state owns a 32-bit address-unit field. `SpuTransferBinding.native_address_units` selects that field instead of `address_units`; exactly one pointer must be supplied, and constructors must zero-initialize the binding. Existing guest/custom bindings retain their 16-bit address field. Native start/loop APIs and the private mixer registers retain the selected RAM address width. Voice attributes still round upward to eight-byte units; direct voice setters retain their existing floor behavior. `_spu_FsetRXXa(-2, address)` supplies the rounded byte address without changing its legacy semantics.
+
+With 1 MB, the native allocator includes the extra memory. Reverb storage moves to the end of RAM while retaining the original work-region length, presets, delay and sample rate. Native work-area clearing and reservation use that region. Guest/custom work-area transfers keep their original address domain; the expanded profile is intended for native sample loading and playback. All device state remains in the existing SPU owner. Other consumers retain the default capacity unless they explicitly select this profile.
+
 ## Native sequence startup and pitch defaults
 
 - `spu_sequence_voice_defaults[8]` and `spu_sequence_common_defaults[16]` expose existing immutable SDK register defaults. Shared initialization and reviewed native callers use one set of literals;keep MMIO order and widths

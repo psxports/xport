@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <USE_NET Condition="'$(USE_NET)'==''">0</USE_NET>
+    <XportNetRoot>$(MSBuildThisFileDirectory)..\..\..\</XportNetRoot>
+    <XportNetArch Condition="'$(Platform)'=='Win32'">x86</XportNetArch>
+    <XportNetArch Condition="'$(Platform)'=='x64'">x64</XportNetArch>
+    <XportNetLibraryDir>$(XportNetRoot)tools\deps\net\$(XportNetArch)\$(Configuration)\</XportNetLibraryDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>USE_NET=$(USE_NET);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(USE_NET)'=='1'">
+    <ClCompile>
+      <PreprocessorDefinitions>RTC_STATIC;RTC_ENABLE_MEDIA=0;RTC_ENABLE_WEBSOCKET=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(XportNetRoot)tools\deps\net\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(XportNetLibraryDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>datachannel.lib;juice.lib;usrsctp.lib;mbedtls.lib;mbedx509.lib;mbedcrypto.lib;ws2_32.lib;iphlpapi.lib;bcrypt.lib;crypt32.lib;advapi32.lib;winhttp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(USE_NET)'=='1'">
+    <ClCompile Include="$(XportNetRoot)src\net.c">
+      <ObjectFileName>$(IntDir)xport_net.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="$(XportNetRoot)src\net_directory.c">
+      <ObjectFileName>$(IntDir)xport_net_directory.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="$(XportNetRoot)src\net_lan.c">
+      <ObjectFileName>$(IntDir)xport_net_lan.obj</ObjectFileName>
+    </ClCompile>
+  </ItemGroup>
+  <Target Name="XportValidateNetworking" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(USE_NET)'!='0' And '$(USE_NET)'!='1'" Text="USE_NET must be 0 or 1" />
+    <Error Condition="'$(USE_NET)'=='1' And '$(XcrtEnabled)'=='true'" Text="USE_NET requires the standard C++ runtime for static libdatachannel; disable XCRT only for this network-enabled configuration" />
+  </Target>
+  <Target Name="XportBuildNetworking" BeforeTargets="ClCompile" Condition="'$(USE_NET)'=='1'"
+          Inputs="$(XportNetRoot)tools\build_net.py;$(XportNetRoot)src\libs\net\CMakeLists.txt;$(XportNetRoot)src\libs\net\mbedtls_config.h"
+          Outputs="$(XportNetLibraryDir)build.json">
+    <Exec Command="python -B &quot;$(XportNetRoot)tools\build_net.py&quot; --architecture $(XportNetArch) --configuration $(Configuration)" />
+  </Target>
+</Project>

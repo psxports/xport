@@ -16,6 +16,7 @@ Read this index, then only the section for the API/subsystem being changed. Do n
 - [Audio](LIBRARY_AUDIO.md): SPU, SEQ/VM, VAB/voices, CD/XA, streaming, callbacks and SDK ownership
 - [Video](LIBRARY_VIDEO.md): GPU packets/raster/transfers, GTE, scanout and HD math
 - [System](LIBRARY_SYSTEM.md): platform entry, input/PAD, BIOS/IRQ/timers, files/saves and XCRT
+- [Networking](LIBRARY_NETWORK.md): optional USE_NET WebRTC transport, asynchronous room directory client and deployable signaling service
 
 Find the API heading with rg, then read that complete section using docs_check --section docs/FILE.md#anchor. Do not read all three references. Original verification/rollout notes remain under their source section keys in RUNTIME_EVIDENCE.json; consult the relevant key, not the whole history. Source implementations and test scopes can have changed since that historical evidence.
 

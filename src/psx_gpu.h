@@ -2,7 +2,19 @@
 #define XPORT_PSX_GPU_H
 #include "psx.h"
 #define GPU_VRAM_WIDTH 1024
-#define GPU_VRAM_HEIGHT 512
+#ifndef XPORT_VRAM_HEIGHT
+    #define XPORT_VRAM_HEIGHT 512
+#endif
+#if XPORT_VRAM_HEIGHT != 512 && XPORT_VRAM_HEIGHT != 1024
+    #error XPORT_VRAM_HEIGHT must be 512 or 1024
+#endif
+#define GPU_VRAM_HEIGHT XPORT_VRAM_HEIGHT
+#define GPU_TEXTURE_PAGE_MASK (GPU_VRAM_HEIGHT == 1024 ? 0x9ffu : 0x1ffu)
+
+static inline uint32 gpu_texture_page_y(uint32 page)
+{
+    return (((page & 16u) << 4) | ((page & 0x800u) >> 2)) & (GPU_VRAM_HEIGHT - 1u);
+}
 
 #if defined(__cplusplus)
 extern "C"

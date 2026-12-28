@@ -146,6 +146,12 @@ static XInputGetStateProc _XInputGetState;
 static XInputSetStateProc _XInputSetState;
 static XINPUT_VIBRATION platform_rumble[4];
 static uint8 platform_rumble_valid[4];
+#ifndef XPORT_XINPUT_RETRY_MS
+    #define XPORT_XINPUT_RETRY_MS 0
+#endif
+#if XPORT_XINPUT_RETRY_MS > 0
+static uint64 platform_xinput_retry[XUSER_MAX_COUNT];
+#endif
 
 static void xport_timer_init(void)
 {
@@ -367,6 +373,20 @@ static uint8 xinput_axis(SHORT value, sint32 invert)
     return (uint8)(scaled > 65535 ? 255 : scaled >> 8);
 }
 
+static DWORD xinput_query(DWORD index, XINPUT_STATE *state)
+{
+#if XPORT_XINPUT_RETRY_MS > 0
+    // avoid repeated device discovery while catching up missed fields
+    if (platform_xinput_retry[index] && xport_timer_get() < platform_xinput_retry[index])
+        return ERROR_DEVICE_NOT_CONNECTED;
+    DWORD status = _XInputGetState(index, state);
+    platform_xinput_retry[index] = status == ERROR_DEVICE_NOT_CONNECTED ? xport_timer_get() + XPORT_XINPUT_RETRY_MS * 1000ull : 0;
+    return status;
+#else
+    return _XInputGetState(index, state);
+#endif
+}
+
 static uint32 xinput_read(sint32 player, uint8 axes[6])
 {
     DWORD controller;
@@ -379,7 +399,7 @@ static uint32 xinput_read(sint32 player, uint8 axes[6])
     for (controller = 0; controller < XUSER_MAX_COUNT; ++controller)
     {
         memset(&state, 0, sizeof(state));
-        if (_XInputGetState(controller, &state) == ERROR_SUCCESS)
+        if (xinput_query(controller, &state) == ERROR_SUCCESS)
         {
             if (player-- != 0)
                 continue;
@@ -412,7 +432,7 @@ sint32 xport_input_rumble_supported(sint32 controller)
         return 0;
     XINPUT_STATE state;
     for (DWORD idx = 0; idx < XUSER_MAX_COUNT; ++idx)
-        if (_XInputGetState(idx, &state) == ERROR_SUCCESS && controller-- == 0)
+        if (xinput_query(idx, &state) == ERROR_SUCCESS && controller-- == 0)
             return 1;
     return 0;
 }
@@ -426,7 +446,7 @@ void xport_input_rumble(sint32 controller, uint16 low, uint16 high)
     XINPUT_STATE state;
     XINPUT_VIBRATION vibration = {low, high};
     for (DWORD idx = 0; idx < XUSER_MAX_COUNT; ++idx)
-        if (_XInputGetState(idx, &state) != ERROR_SUCCESS)
+        if (xinput_query(idx, &state) != ERROR_SUCCESS)
             platform_rumble_valid[idx] = 0;
         else if (controller-- == 0)
         {
@@ -475,6 +495,13 @@ void xport_set_function_key_handler(XportFunctionKeyHandler handler)
     function_key_handler = handler;
 }
 
+static void platform_text_changed(void)
+{
+    memset(platform_pad_buttons, 0, sizeof(platform_pad_buttons));
+}
+
+#include "../text_input.h"
+
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
     uint32 button;
@@ -485,6 +512,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
     }
     switch (message)
     {
+#if XPORT_XINPUT_RETRY_MS > 0
+        case WM_DEVICECHANGE:
+            memset(platform_xinput_retry, 0, sizeof(platform_xinput_retry));
+            return DefWindowProc(window, message, wparam, lparam);
+#endif
         case WM_CLOSE:
             platform_quit = 1;
             PostQuitMessage(0);
@@ -508,6 +540,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         case WM_KILLFOCUS:
             xinput_stop_rumble();
             memset(platform_pad_buttons, 0, sizeof(platform_pad_buttons));
+            platform_text_blur();
             return 0;
         case WM_SYSCOMMAND:
             if ((wparam & 0xfff0) == SC_KEYMENU)
@@ -523,6 +556,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
             return DefWindowProc(window, message, wparam, lparam);
         case WM_KEYDOWN:
         case WM_KEYUP:
+            if (platform_text_key((uint32)wparam + ((lparam & (1L << 24)) ? 256u : 0u), message == WM_KEYDOWN))
+                return 0;
             if (message == WM_KEYDOWN && !(lparam & (1L << 30)) && wparam >= VK_F1 && wparam <= VK_F12 && function_key_handler != NULL && function_key_handler((uint32)(wparam - VK_F1 + 1)))
                 return 0;
             if (wparam == VK_TAB)
@@ -547,6 +582,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
                     platform_pad_buttons[controller] &= ~button;
             }
             return 0;
+        case WM_CHAR:
+            platform_text_character((uint32)wparam);
+            if (platform_text_active || platform_text_block_count || wparam == ' ' || (wparam >= '0' && wparam <= '9') || (wparam >= 'A' && wparam <= 'Z') || (wparam >= 'a' && wparam <= 'z'))
+                return 0;
+            return DefWindowProc(window, message, wparam, lparam);
         default:
             return DefWindowProc(window, message, wparam, lparam);
     }
@@ -554,6 +594,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 
 sint32 xport_input_init(void)
 {
+#if XPORT_XINPUT_RETRY_MS > 0
+    memset(platform_xinput_retry, 0, sizeof(platform_xinput_retry));
+#endif
     memset(platform_pad_buttons, 0, sizeof(platform_pad_buttons));
     memset(platform_gamepad_buttons, 0, sizeof(platform_gamepad_buttons));
     memset(platform_input_type, 0, sizeof(platform_input_type));
@@ -572,11 +615,13 @@ sint32 xport_input_init(void)
 sint32 xport_poll(void)
 {
     MSG message;
+    platform_text_clear();
     while (PeekMessage(&message, NULL, 0, 0, PM_REMOVE))
     {
         TranslateMessage(&message);
         DispatchMessage(&message);
     }
+    platform_text_publish();
     /* Return to native cleanup after the window message has unwound */
     if (platform_quit && platform_game_exit_active && platform_quit_handoff)
         platform_quit_handoff();

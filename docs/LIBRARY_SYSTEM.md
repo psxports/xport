@@ -277,9 +277,23 @@ Windows Release template uses /O1 and /Gw. Collect output uses ../src/platform/w
 
 Canonical Windows template and RapidRacer share Debug/Release compiler, linker and xcrt settings. Debug enables XPORT_ENABLE_AUDIT and XPORT_MEMORY_DIAGNOSTICS; Release disables function markers. Keep game-specific bindings such as XPORT_NATIVE_GPU_CD in the consuming project, not the template.
 
+## Keyboard text input
+
+`xport_text` is a read-only `XPORT_TEXT_FRAME` published by `xport_poll()`. Its NUL-terminated `text` contains at most `XPORT_TEXT_LIMIT` (32) characters: A–Z, a–z, 0–9 and the ordinary ASCII space. Other characters, including punctuation, tabs and non-ASCII text, are ignored. The game owns each field's storage and limit; a nickname may be shorter than the shared frame capacity.
+
+Windows accumulates ANSI `WM_CHAR` messages after clearing the frame before its message pump. Web keyboard callbacks accumulate between polls; polling publishes and empties that pending batch, so events received between browser frames survive until publication. A second poll without new input publishes an empty frame. Read after each polling or presentation boundary that can dispatch input. Compare `serial` to avoid applying one published frame twice; this API does not retain older unread frames.
+
+`xport_text_capture(1)` enables editing and masks keyboard PAD and game hotkeys. Physical gamepads remain available. Capture clears pending text and keyboard PAD state; disabling it retains suppression for keys held during capture until they are released. Losing focus clears pending text, held keys and suppression. Alt+Enter on Windows retains its existing window-mode action.
+
+During capture, Backspace increments `erase[i]`, the number of characters to remove from the destination before appending `text[i]`. Apply offsets in order, including the final NUL offset, clamp deletions to the destination length and appends to the field capacity. `action` is zero, `XPORT_TEXT_ACCEPT` (Enter) or `XPORT_TEXT_CANCEL` (Escape); an action ends the batch. Commands are separate from the permitted text string. There is no caret, clipboard, IME or queued history in this API.
+
+Verification: `python -B -m unittest tests.test_text_input tests.test_web_timing tests.test_pad_ports -v` from `tools`. Set `XPORT_TEST_TEXT_WEB=1` to include actual WASM/Chrome keyboard events; Node requires Playwright through `NODE_PATH`. Run these tests hidden and muted according to BUILD_POLICY.
+
 ## Analog gamepad input
 
 Windows XInput and web Gamepad input latch both sticks when xport_input_read is called. xport_input_analog returns the availability flag and four PS1 bytes in RX,RY,LX,LY order: left/up=0, center=128, right/down=255. By default, analog axes and digital D-pad/keyboard/touch buttons remain independent. Windows inverts XInput Y; browser axes already point down. Missing devices center the axes, and input overrides return centered axes with no live analog device.
+
+Windows builds may define XPORT_XINPUT_RETRY_MS to delay another probe of a physical slot after ERROR_DEVICE_NOT_CONNECTED. The default is 0 for immediate probing. Positive values apply to input, rumble capability and motor routing. Connected slots still sample on each read. Input initialization and WM_DEVICECHANGE clear pending delays. Without a device notification, newly connected pads can take up to the configured interval plus one poll to appear.
 
 XPORT_PAD_HACK defaults to 0. Define XPORT_PAD_HACK=1 only in a consuming project that requires the compatibility mapping: the left stick ORs digital D-pad directions above 40% per axis, and physical D-pad/keyboard directions on both ports override the pressed left-stick axes; web touch directions also do this on P1. Opposite directions produce 128, untouched axes retain sampled analog values, and right-stick values/device availability remain unchanged. Synthesized D-pad bits never feed back into analog axes. Keep the option identical across all compiled input units; do not enable it globally or in the startup template.
 

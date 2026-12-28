@@ -15,7 +15,13 @@
     #endif
 #endif
 
-#define SPU_RAM_SIZE 0x80000u
+#ifndef XPORT_SPU_RAM_SIZE
+    #define XPORT_SPU_RAM_SIZE 0x80000u
+#endif
+#if XPORT_SPU_RAM_SIZE != 0x80000u && XPORT_SPU_RAM_SIZE != 0x100000u
+    #error Unsupported native SPU RAM size
+#endif
+#define SPU_RAM_SIZE XPORT_SPU_RAM_SIZE
 #define SPU_VOICE_COUNT 24
 #define SPU_SAMPLE_RATE 44100
 #define SPU_INITIAL_SAMPLE_NOTE 0xC000u
@@ -48,6 +54,7 @@ extern "C"
     sint32 xport_vag_info(XportVagStream *stream, XportVagInfo *info);
     sint32 xport_vag_available(XportVagStream *stream);
     sint32 xport_vag_read(XportVagStream *stream, uint8 *left, uint8 *right, uint32 blocks);
+    void xport_vag_rewind(XportVagStream *stream);
     void xport_vag_close(XportVagStream *stream);
     sint32 xport_xa_play_file(const char *path, sint32 repeat);
     sint32 xport_xa_play_file_at(const char *path, sint32 repeat, sint32 sector);
@@ -892,7 +899,7 @@ extern "C"
         PsxInterruptCallback completion_callback;
         uint32 source_address;
         uint32 dma_blocks;
-        uint16 address_units;
+        uint32 address_units;
     } SpuNativeTransferState;
 
     extern SpuNativeTransferState *const spu_native_transfer_state;
@@ -935,6 +942,7 @@ extern "C"
         void *context;
         PsxInterruptCallback *native_completion_callback;
         PsxInterruptCallback native_dma_complete;
+        uint32 *native_address_units;
     } SpuTransferBinding;
 
     typedef struct SpuTransferGuestDmaBinding

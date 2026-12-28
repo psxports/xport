@@ -123,6 +123,12 @@ typedef union
 #ifndef XPORT_PAD_HACK
     #define XPORT_PAD_HACK 0
 #endif
+#ifndef USE_NET
+    #define USE_NET 0
+#endif
+#if USE_NET != 0 && USE_NET != 1
+    #error USE_NET must be 0 or 1
+#endif
 #ifndef XPORT_PAD_DEFAULT_ANALOG
     #define XPORT_PAD_DEFAULT_ANALOG 0
 #endif
@@ -284,6 +290,26 @@ extern "C"
     sint32 xport_input_rumble_supported(sint32 controller);
     void xport_input_rumble(sint32 controller, uint16 low, uint16 high);
     void xport_input_override(sint32 enabled, uint32 buttons);
+
+    enum
+    {
+        XPORT_TEXT_LIMIT = 32,
+        XPORT_TEXT_ACCEPT = 1,
+        XPORT_TEXT_CANCEL = 2
+    };
+
+    typedef struct XPORT_TEXT_FRAME
+    {
+        uint32 serial;
+        char text[XPORT_TEXT_LIMIT + 1];
+        // deletions occur before the character at the corresponding offset
+        uint8 erase[XPORT_TEXT_LIMIT + 1];
+        uint8 action;
+    } XPORT_TEXT_FRAME;
+
+    extern XPORT_TEXT_FRAME xport_text;
+    // capture masks keyboard PAD/hotkeys until the captured keys are released
+    void xport_text_capture(sint32 enabled);
     sint32 xport_window_init(void);
     sint32 xport_present(const uint32 *pixels, sint32 bitmap_width, sint32 bitmap_height, sint32 source_x, sint32 source_y, sint32 source_width, sint32 source_height, const char *title);
     sint32 xport_is_headless(void);

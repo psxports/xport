@@ -2,6 +2,14 @@
 
 Section routing and verification provenance: [LIBRARY.md](LIBRARY.md).
 
+## Optional VRAM capacity
+
+`XPORT_VRAM_HEIGHT` selects 512 rows by default or 1024 rows when explicitly defined for the entire consuming build. Width remains 1024 words; storage remains the single `VRAM` owner in psx_gpu.c. All translation units, including the renderer and game, must use the same setting.
+
+With 1024 rows, TPAGE bit11 selects texture rows512..1023, in addition to bit4 selecting the256-row half. `gpu_texture_page_y` decodes this origin for CPU consumers; the shared GLSL sampler uses the same addressing. Indexed palettes retain the original CLUT encoding and must stay below row512. The default configuration masks out the extra texture bank.
+
+Extra capacity does not change texture resolution, filtering, color/STP rules or scanout dimensions. The consuming allocator owns placement and framebuffer reservations; enabling capacity alone does not move resources. Keep existing framebuffer layout and OG raster settings when using the additional bank for texture storage.
+
 ## Recursive triangle packets
 
 `RCpolyF3`, `RCpolyFT3`, `RCpolyG3` and `RCpolyGT3` in psx.c/h subdivide a prepared triangle using the existing GTE and GPU packet-link owners. Each takes a native writable `uint32 *work`, a numeric guest `scratch` base and an optional native `uint32 *ordering_slot`, and returns the advanced native work cursor. A null ordering_slot uses the numeric guest slot stored at scratch+20; a nonnull slot supports native ordering tables without truncating a host pointer into guest memory.
