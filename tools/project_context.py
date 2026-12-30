@@ -242,16 +242,29 @@ def decompile(root, config, image, address, source, symbol, evidence, complete=F
     return {'image': image, 'address': address, 'decompiled': True, 'proof': 'See scoped evidence'}
 
 
-def translation_state(root, original, row, cache=None):
+def translation_state(root, original, row, cache=None, *, config=None):
     result = {'decompiled': False}
     if row:
         result.update(source=row['source'], symbol=row['symbol'])
         try:
             body = source_body(root, row['source'], row['symbol'], cache, image=row['image'], address=row['address'])
             valid = row['original_sha256'] == original['sha256'] and body['sha256'] == row['body_sha256']
-            if valid and (original['address'], original['image']) not in body['markers']:
-                from function_entry_bindings import marker_binding
-                marker_binding(root, load_project(root)[1], original['image'], original['address'], original, body)
+            if valid:
+                from function_entry_bindings import marker_binding, reviewed_entries
+                entry_key = ('reviewed_function_entries', str(root))
+                if cache is not None and entry_key in cache:
+                    config, reviewed = cache[entry_key]
+                else:
+                    config = config if config is not None else load_project(root)[1]
+                    reviewed = reviewed_entries(root, config)
+                    if cache is not None:
+                        cache[entry_key] = config, reviewed
+                if ((original['image'], original['address']) in reviewed or
+                        (original['address'], original['image']) not in body['markers']):
+                    native = marker_binding(root, config, original['image'], original['address'], original, body,
+                                            reviewed=reviewed)
+                    if native and 'native_arguments' in native:
+                        result['native_arguments'] = native['native_arguments']
         except (ValueError, OSError):
             valid = False
         result.update(decompiled=valid, binding='current' if valid else 'needs_review')
@@ -470,7 +483,7 @@ def queue(root, config, image=None, limit=8, after=None, state=None):
         selected = []; cache = {}
         for original in originals:
             original = dict(original); identity = (original['image'], original['address'])
-            binding = translation_state(root, original, saved.get(identity), cache)
+            binding = translation_state(root, original, saved.get(identity), cache, config=config)
             classification = libraries.get(identity)
             category = 'sdk' if classification else 'decompiled' if binding['decompiled'] else 'uncovered'
             counts[category] += 1
@@ -650,7 +663,7 @@ def unique_body_queue(root, config, db, originals, saved, libraries, candidates,
         bindings = {}
         for original in members:
             identity = (original['image'], original['address'])
-            binding = translation_state(root, dict(original), saved.get(identity), cache)
+            binding = translation_state(root, dict(original), saved.get(identity), cache, config=config)
             bindings[identity] = binding
             category = 'sdk' if identity in libraries else 'decompiled' if binding['decompiled'] else 'uncovered'
             occurrence_counts[category] += 1
@@ -702,7 +715,7 @@ def function_summary(root, config, image, address):
         with closing(db):
             row = db.execute('SELECT * FROM translations WHERE image=? AND address=?', (image, address)).fetchone()
             saved = dict(row) if row else None
-    result = translation_state(root, original, saved)
+    result = translation_state(root, original, saved, config=config)
     if config.get('analysis', {}).get('function_queue') == 'operand_templates':
         with closing(sqlite3.connect(analysis_path(root, config).as_uri() + '?mode=ro', uri=True)) as db:
             row = db.execute('SELECT t.id,t.evidence FROM function_template_members m JOIN function_templates t ON t.id=m.template_id WHERE m.image=? AND m.address=?', (image, address)).fetchone()
@@ -727,6 +740,10 @@ def ledger_document(root):
     entries = {(r['image'], r['address']): r for r in document['entries']}
     from function_entry_bindings import reviewed_entries
     native_entries = reviewed_entries(root, config)
+    from shared_function_bindings import bound
+    shared = config.get('analysis', {}).get('shared_function_origins')
+    parameter_sources = {(row['source'], row['symbol']) for row in bound(root, shared)['functions']
+                         if 'byte_command_origins' in row} if shared else set()
     if len(entries) != len(document['entries']):
         raise ValueError('Duplicate historical ledger identity')
     db = connect(root, config)
@@ -754,6 +771,15 @@ def ledger_document(root):
                              semantic_name=row['symbol'], symbol=row['symbol'], status='WIP', evidence=refs)
                 entry.pop('native_retirement', None)
                 entry.pop('link_only_stub', None)
+                entry.pop('native_arguments', None)
+                if (row['source'], row['symbol']) in parameter_sources:
+                    from function_entry_bindings import marker_binding
+                    body = source_body(root, row['source'], row['symbol'], image=row['image'], address=row['address'])
+                    original = original_function(root, config, row['image'], row['address'])
+                    if row['body_sha256'] != body['sha256'] or row['original_sha256'] != original['sha256']:
+                        raise ValueError('Stale parameterized shared translation binding')
+                    native = marker_binding(root, config, row['image'], row['address'], original, body)
+                    entry['native_arguments'] = native['native_arguments']
                 if key in native_entries:
                     binding = native_entries[key]
                     if row['original_sha256'] != binding['original_sha256']:

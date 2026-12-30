@@ -215,10 +215,27 @@ def select_exports(root, project):
                 raise ValueError('Missing opt-in reviewed owner extent amendments')
         used_amendments = set()
         used_normalizations = set()
+        data_corrections = {}
+        for item in binding.get('canonical_data_corrections', []):
+            path = _owned(root, item.get('review'))
+            if not path.is_relative_to(root / 'status') or _digest(path) != item.get('review_sha256'):
+                raise ValueError('Unbound canonical SDK data correction')
+            proof = _read(path)
+            address = proof.get('address')
+            if type(address) is not int or address in data_corrections or address in amendments or address in normalizations:
+                raise ValueError('Invalid duplicate or conflicting canonical SDK data correction')
+            data_corrections[address] = proof
+        used_data_corrections = set()
         for row in baseline:
             current = by_address.get(row['address'])
             if current is None:
-                raise ValueError('Supplemental IDA index drops a canonical body')
+                proof = data_corrections.get(row['address'])
+                if proof is None:
+                    raise ValueError('Supplemental IDA index drops a canonical body')
+                from sdk_data_corrections import validate
+                validate(root, project, proof, image, binding['original_sha256'], row, raw, load, profile, functions)
+                used_data_corrections.add(row['address'])
+                continue
             if any(current[key] != row[key] for key in ('sha256', 'size', 'end')):
                 amendment = amendments.get(row['address'])
                 if amendment is None:
@@ -237,6 +254,8 @@ def select_exports(root, project):
             raise ValueError('Unused owner extent amendment')
         if used_normalizations != set(normalizations):
             raise ValueError('Unused canonical chunk normalization')
+        if used_data_corrections != set(data_corrections):
+            raise ValueError('Unused canonical SDK data correction')
         for row in functions:
             words = row['raw_instructions']
             previous_end = -1

@@ -129,6 +129,7 @@ extern "C"
     sint32 CloseEventPSX(uint32 handle);
     uint32 psx_bios_init_kernel_heap(uint32 base, uint32 bytes);
     uint32 psx_bios_kernel_malloc(uint32 bytes);
+    sint32 psx_bios_init_interrupt_queues(void);
     uint32 psx_bios_init_rcnt(uint32 priority);
     uint32 psx_bios_init_default_interrupts(uint32 priority);
     uint32 psx_bios_enqueue_timer_vblank(uint32 priority);
@@ -1313,6 +1314,15 @@ extern "C"
         void gs_set_screen_dimensions(sint32 width, sint32 height);
         void GsMapModelingData(uint32 model);
         void GsLinkObject4(uint32 model, uint32 object, uint32 index);
+
+        typedef struct GsNativeModel
+        {
+            const uint8 *base, *vertices, *normals, *primitives;
+            uint32 size;
+            uint32 vertex_count, normal_count, primitive_count, primitive_bytes;
+        } GsNativeModel;
+
+        void GsLinkObject4Native(GsNativeModel *model, uint8 *base, uint32 size, uint32 index);
         void GsClearOt(uint32 offset, uint32 point, void *ordering_table);
 
         typedef struct GsNativeOT
@@ -1323,6 +1333,8 @@ extern "C"
             uint32 point;
             uint32 *tag;
         } GsNativeOT;
+
+        void gs_sort_object4_native(uint32 flags, const GsNativeModel *model, const GsNativeOT *ot, uint32 shift);
 
         void GsClearOtNative(uint32 offset, uint32 point, GsNativeOT *ordering_table);
         GsNativeOT *GsSortOtNative(const GsNativeOT *source, GsNativeOT *destination);
@@ -1414,10 +1426,21 @@ extern "C"
         void GsInitCoordinate2(GsCOORDINATE2 *parent, GsCOORDINATE2 *output);
         void GsGetLw(GsCOORDINATE2 *coordinate, MATRIX *world);
         sint32 GsSetView2(const GsVIEW2 *view);
+        void GsGetLsNative(GsCOORDINATE2 *coordinate, MATRIX *screen);
+        void GsGetLwsNative(GsCOORDINATE2 *coordinate, MATRIX *world, MATRIX *screen);
         void GsGetLs(uint32 coordinate, MATRIX *screen);
         void GsGetLws(uint32 coordinate, MATRIX *world, MATRIX *screen);
         MATRIX *gs_get_view_matrix(void);
         void gs_get_screen_matrix(MATRIX *matrix);
+
+        typedef struct GsNativeRefView
+        {
+            uint32 coordinates[6];
+            uint32 roll;
+            GsCOORDINATE2 *super;
+        } GsNativeRefView;
+
+        sint32 GsSetRefView2Native(const GsNativeRefView *view);
         sint32 GsSetRefView2(uint32 view);
         void GsSetLightMode(sint32 mode);
         void gs_sort_object4(uint32 object, uint32 ordering_table, uint32 shift, uint32 scratch);

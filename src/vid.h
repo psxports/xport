@@ -218,6 +218,8 @@ extern "C"
     VID_TEXTURE *vid_target_depth_texture(VID_TARGET *target);
     VID_TEXTURE *vid_target_surface_texture(VID_TARGET *target);
     sint32 vid_target_copy(VID_TARGET *destination, const VID_TARGET *source);
+    // read a completed RGBA8 target in bottom-up row order
+    sint32 vid_target_read_rgba(const VID_TARGET *source, uint8 *pixels, uint32 width, uint32 height);
     sint32 vid_target_copy_mip(VID_TARGET *destination, uint32 level, const VID_TARGET *source);
     void vid_target_free(VID_TARGET *target);
 

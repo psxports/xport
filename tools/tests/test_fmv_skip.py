@@ -10,7 +10,7 @@ class FmvSkipTests(unittest.TestCase):
 
     def test_release_all_skip_buttons_before_accepting_a_new_press(self):
         source = (ROOT / 'src/xport_fmv.c').read_text()
-        body = fixture.function(source, 'xport_fmv_play_configured')
+        body = fixture.function(source, 'xport_fmv_play_decoded')
         start = body.index('    for (controller =', body.index('    SetDispMask(0);'))
         entry = body[start:body.index('    last_frame =',start)]
         start = body.index('        buttons = 0;')

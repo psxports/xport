@@ -1,6 +1,86 @@
 # Optional networking
 
-`src/net.h` is the C interface. `src/net.c` owns WebRTC connections; `src/net_directory.c` owns asynchronous directory requests; `src/net_lan.c` owns native LAN discovery/bootstrap. These require `USE_NET=1`. Game code owns rooms, player identities, topology, game messages, clocks, authority, prediction and world restoration. This API never advances a simulation.
+`src/net.h` is the C interface. `src/net.c` owns WebRTC connections; `src/net_directory.c` owns asynchronous directory requests; `src/net_lan.c` owns native LAN discovery/bootstrap. These require `USE_NET=1`. The optional session layer handles lobby and authority bookkeeping. Only the application advances the simulation.
+
+## Shared multiplayer sessions
+
+Use the high-level NET_SESSION interface in `net.h` for a host-authoritative game. It runs in `net.c`, including `net_session_lan.inc` on Windows. The same session manages room operations, peer signaling, lobby, chat, input delivery, checkpoint flow control and ownership. No UI, application endpoint, project assets or game headers are required by the implementation. The lower-level APIs below remain available independently. Never poll a session's transports yourself.
+
+### Required behavior for every game integration
+
+1. **Connectivity.** Support LAN discovery and play without Internet access, direct WebRTC P2P with ICE and STUN, and automatic TURN relay fallback when direct connectivity fails. Verify the game's directory allowlist and temporary TURN credential issuance with two admitted players. Keep provider secrets on the service.
+2. **Automatic ownership recovery.** When the host disconnects unexpectedly, promote a remaining participant and continue the same match from confirmed state. Restore the returning founder's identity, slot and progress. Transfer ownership back automatically only after synchronization. Keep `manual_handoff = 0` for this policy. In the lobby require matching revisions and readiness. During play require the applied checkpoint to match the authority tick. Reject stale generations and epochs throughout both transitions.
+3. **One server browser.** Discover local and Internet rooms concurrently and show all available servers in one list without separate sections, tabs or a LAN/Internet selector. Creation, refresh, joining and reconnecting must choose discovery and transport paths automatically. Merge duplicate advertisements by stable room identity, never by display name. Maintain a single membership and authority for a room reachable over both paths. A failure or timeout on one source must leave the other usable.
+4. **One action to start.** The current host gets a single **Start Game** action and never has to press **Ready** separately. Guests keep their **Ready** control. Update these controls when ownership changes and whenever players return to the lobby.
+5. **Resume from the current world.** When a participant reconnects to a running game, send a fresh authoritative checkpoint as soon as the scene and slot are ready. Restore the current tick directly. Never replay the match or the inputs, events, sounds and effects missed during the disconnect, even at accelerated speed.
+
+The endpoint example below demonstrates one discovery path. Opening a single directory or `"lan"` session alone does not implement combined discovery. Web cannot use the native UDP broadcast API. A direct WebRTC connection between nearby browsers through an Internet directory proves local connectivity only. Record offline discovery as an open platform gap until a supported discovery mechanism has been verified.
+
+#### Acceptance checks
+
+- Disconnect a participant for a long interval and rejoin the same match. Verify a single fresh checkpoint, the correct slot, scores and tick, no missed-event playback and the next live input. Transfer cost must depend on world size, independent of absence duration.
+
+- With a guest unready, verify the host cannot start. Once all guests are ready and match conditions are met, one press of **Start Game** must launch the match. Repeat after an ownership change and on return to the lobby.
+
+- Use two machines on one LAN with Internet disconnected. Create, discover, join and exchange gameplay input. Restore Internet access and check that local and remote rooms appear together, a dual-advertised room appears once and distinct same-name rooms remain separate.
+- Across independent networks, verify STUN candidate gathering and direct P2P gameplay. Then block direct connectivity in a controlled test and verify automatic fallback with gameplay traffic over TURN. Record the selected ICE route on both peers. In `net_get_stats`, relay values 0, 1 and -1 mean direct, relayed and unknown respectively. A relay-only test checks TURN availability separately from automatic fallback.
+- Exercise abrupt host loss and founder rejoin in the lobby and during a match on LAN and Internet. Check owner identity and epoch on all peers, continued progress, preserved scores and exactly one authority after each change. Distinguish local simulations from verified multi-machine runs and document any untested paths.
+
+### Minimal setup
+
+```c
+static const NET_SESSION_CONFIG config = {
+    "demo", "DMRM", "DMPK", "DMLN", 1, 4, 6, 0x444D4C4E, 37819, xport_frame, 0, 0
+};
+
+NET_SESSION *session = net_session_open(&config, "https://directory.example.org");
+if (session)
+{
+    net_session_poll(session);
+    const NET_SESSION_VIEW *view = net_session_view(session);
+    // consume the current view on the game thread
+}
+```
+
+Replace the example endpoint and allowlist the game identifier on the service. In order, the configuration contains the game ID, four-byte room, packet and LAN signatures, nonzero protocol version, stage count, choice count (1–255), LAN discovery tag and port, field clock, manual handoff flag and fast recovery flag. For games without selection use one stage and one choice, both indexed by zero. Reserve 255 for an empty choice. Pick unique project identifiers and bump the protocol for incompatible codecs or rules. The clock must advance at FIELD_RATE even when local input is paused. Use `"lan"` as the endpoint on Windows to skip the directory.
+
+For combined discovery, poll both sources while browsing and retain the source session for each room ID. `net_session_directory_ready` reports a successful Internet list response within the last six seconds, including an empty list. A failed list or pending retry clears readiness. Use it to choose the creation path before submitting a request. Avoid opening a second room after an ambiguous CREATE response. Continue polling the selected session after admission.
+
+1. Open once and call `net_session_poll` regularly from one thread, including during scene loading and local menus. Opening queues the first list. Read the borrowed view after polling. Copy anything needed after the next mutation. Check busy, admitted, error and room compatibility. A queued request returning NET_OK still needs polling.
+2. Call `net_session_refresh` to list again. Use `net_session_defaults` then set stage, maximum (1–8), score_limit, minutes, fill_bots and join_in_progress. Limits are unsigned 16-bit values on input. The application interprets zero limits and implements scoring, timing and bot behavior. Create with `net_session_create` or join by room ID with `net_session_join`. Use a zero token for fresh admission. The owner can change lobby settings with `net_session_configure` (null password preserves it). Session room names and passwords allow 32 printable ASCII characters each.
+3. Call `net_session_select` with the local choice, name (16 characters) and ready flag. Render players and chat from the view. `net_session_chat` accepts up to 32 printable ASCII characters in the lobby and after finish, with a 30-field cooldown and 16 retained lines. When the host confirms a valid selection, set the internal ready flag automatically with `net_session_select(session, choice, name, 1)`. The session checks readiness for every player, including the host. Enable **Start Game** when the game rules and `net_session_can_start` permit it, then call `net_session_start` on that single press.
+4. Prepare the indicated match and seed. Call `net_session_loaded` only after loading it. During late admission, a player with slot NET_SESSION_CAPACITY has no actor. The authority checks `net_session_player_loaded`, decides whether to resume with `net_session_resume_decision` and assigns a valid slot via `net_session_assign_slot`. Keep retained scores and gameplay bindings keyed by token, separate from the current connection generation.
+5. On each fixed step call `net_session_step` with the match, increasing command serial and NET_SESSION_INPUT. Store successfully submitted local input in a ring of NET_SESSION_FRAME with tick and source[local] set to that serial. The command format uses two button masks, four packed axes and input type 2–5. The neutral input uses type 2 and centered axes. The host selects accepted commands. Prediction and deterministic game simulation remain application code. The optional motion stream is a replaceable 3D transform per slot. Games can skip it entirely.
+6. After simulation publish a versioned checkpoint with `net_session_state_publish` or fill the exact requested bytes in `net_session_state_capture`. Maximum size is 16 MiB. Each peer drains compressed fragments independently. Apply complete states from `net_session_state_read` before the next poll. Reject invalid world data before changing live state. Call `net_session_state_applied` only after successful restoration.
+7. Publish final scores, choices, names and winner with `net_session_finish`. Use `net_session_return` to acknowledge the result and return to the lobby. To disconnect request `net_session_leave`, drain pending admission/leave while polling and release with `net_session_close`. A direct close cancels outstanding work.
+
+### Reliable fixed-step commands
+
+For games which must consume every input, register `net_session_command_receiver` before starting. During a prepared match call `net_session_command_send` for a connected host/guest pair with the destination token, match, nonzero tick, input word and application checksum. Retry backpressure without advancing. Delivery runs inside poll on the reliable ordered channel, with sender identity taken from the link. Copy into a bounded game-owned window and return without reentering the session. Validate expected sender, tick sequence and checksum there. Freeze simulation while a required command is absent and retire the window on connection, epoch or match change. This input path is independent of the replaceable command stream. Use the targeted checkpoint API below to resume a running game.
+
+### Reconnecting to an active match
+
+The game serializes a complete, versioned checkpoint at a completed simulation tick. Include the match identity, participant bindings, scores, timers, RNG, active objects and any pending gameplay state needed for the next tick. Encode references as stable IDs. Validate the entire checkpoint and rebuild local references before committing. A motion frame or a log of inputs alone is insufficient.
+
+1. Rejoin using the saved token and room ID. Fence the old generation, discard pre-disconnect prediction and command queues, then load the scene and call `net_session_loaded`. The owner verifies the returning identity, accepts an eligible pending player with `net_session_resume_decision`, checks `net_session_player_loaded` and restores the reserved slot with `net_session_assign_slot`. Wait for the roster to show the assigned slot and its loaded bit. A participant in `net_session_waiting_room` without a slot stays in the lobby until admitted. The API does not create an actor or grant a slot implicitly.
+2. With `net_session_step`, mark the world dirty on slot restoration. Publish or capture immediately after the first completed step containing that binding, without waiting for the periodic snapshot interval. Keep local command serials distinct from world ticks.
+3. For reliable fixed-step games register `net_session_command_receiver` and call `net_session_command_checkpoint(session, token, match, tick, data, size)` on the owner instead. Use a nonzero completed tick and at most 16 MiB. This copies one world for the specified loaded peer and queues it on the existing reliable fragment channel. No dummy steps or input history are needed. Do not mix the two simulation paths. Hold the fixed-step simulation at that boundary during synchronization and keep polling. NET_OK means queued. NET_ERROR_BACKPRESSURE means an earlier transfer is still pending. Do not enqueue the same checkpoint every poll.
+4. The returning client polls `net_session_state_read`, applies the world once, resets interpolation and input history, aligns its simulation clock and calls `net_session_state_applied` only after successful restoration. Start with the next live tick. On failure discard the invalid world and request a fresh synchronization or leave cleanly. Replay of unacknowledged local inputs is reserved for ordinary prediction corrections within the current connection.
+5. The owner checks `net_session_checkpoint_ack(session, token, match)` against the sent tick. Zero means no current confirmation. Also monitor the authority epoch and owner because automatic founder handback can complete in the same poll that receives the acknowledgement. Stop waiting on disconnect, ownership change or timeout. Recheck the roster and role before resuming. Never accept an ACK from an earlier connection as proof of the new restoration.
+
+### Finishing a fixed-step match
+
+Keep the command receiver registered. At the final completed tick, strictly later than any recovery checkpoint, the owner calls `net_session_state_publish` or `net_session_state_capture` with the full final world, then `net_session_finish` with the same match and tick, participant tokens and standings. Check both results. A targeted checkpoint cannot substitute for the final world sent to everyone. No synthetic `net_session_step` is needed. Reserve global publication in this mode for the terminal state. Continue polling through the normal result and `net_session_return` barrier.
+
+### Validation, replay and ownership
+
+Packet readers check the applicable signatures, version, epoch, sender, role, sequence, match, seed, sizes and slot identities. A reconnect uses the saved room ID, password and member token. A changed connection generation retires old links and their input/loading state. Use `net_session_connection` to fence application events too. Token possession is not authentication.
+
+Before restoring a checkpoint call `net_session_replay_plan` with the history, capacity, local slot, last submitted serial, previous ACK, incoming source[local] and final-result flag. It rejects stale or future ACKs, overwritten histories, gaps and invalid local command types. A confirmed final result skips prediction. After successful world restore, seed all commands from restored input and call `net_session_replay` with a simulation callback. It replaces only the local command each step. Keep history stable through both calls. Suppress duplicate audio, UI, network sends and persistent effects during replay. A false callback stops replay. The application must recover its world on failure. Arbitrary events, object references, side effects and world serialization require game-specific validation and restoration.
+
+The owner is room.directory.host. The founder is stable across owner changes. On host loss the service or LAN membership elects a successor and advances the epoch. The new owner must restore its last valid backup before advancing. Check `net_session_handoff_wait` before stepping and continue polling while it holds a published checkpoint. Default automatic handback waits for the returning founder to confirm matching lobby revisions and readiness or the exact applied live tick. LAN additionally checks mesh revision.
+
+Set manual_handoff on every peer to disable automatic handback. The owner calls `net_session_transfer(session, token)` to nominate an online member, including the original founder. Zero cancels a pending selection before dispatch. Nomination is bound to the current connection generation. The same synchronization checks apply. Observe the actual host and epoch change in the view before changing simulation authority. Automatic election after disconnect remains enabled.
 
 ## Build
 
@@ -27,7 +107,9 @@ Both channels use SCTP/DTLS over ICE, normally UDP. They share connection bandwi
 
 NET_ERROR_BACKPRESSURE leaves retry/drop policy to the game. Exceeding a receive queue drops replaceable messages and increments a counter; overflowing reliable/control data fails the peer explicitly. `net_poll` with an undersized buffer reports the required event.size and retains that event. A latched transport failure is reported once and closes the backend on the polling thread. Destroy the peer to release retained events.
 
-`net_get_stats` exposes traffic and queue counters. `relay` is 0 for a known direct route, 1 for a known relayed route, and -1 when unavailable. No RTT is synthesized from another quantity. Application heartbeat and authority liveness belong to the game.
+Use `net_session_peer_stats(session, token, &stats)` on the game thread to inspect a current session link without accessing its transport. Check for NET_OK before interpreting the route or counters. A missing link returns NET_EMPTY. An offline, stale or disconnected member cannot supply a current route.
+
+`net_get_stats` exposes traffic and queue counters. `relay` is 0 for a known direct route, 1 for a known relayed route, and -1 when unavailable. No RTT is synthesized from another quantity. Direct users supply heartbeat and authority liveness. NET_SESSION manages these for its peers.
 
 Call public operations and destruction from the game thread. Native callbacks only update bounded transport state. Browser promises check instance identity before using Wasm pointers; destroy cancels pending work. Do not keep peer pointers after destruction.
 
@@ -43,7 +125,7 @@ JSON bodies are limited to 70,000 bytes, responses to 2 MiB and overall request 
 
 ## Typed room operations
 
-Prefer `net_room_request` and `net_room_poll` for the supplied service. They share the NET_DIRECTORY owner with the low-level HTTP interface; do not mix the two polling interfaces on one client. There is no separate room manager, game context or RPC registry.
+Prefer `net_room_request` and `net_room_poll` for the supplied service. They share the NET_DIRECTORY owner with the low-level HTTP interface; do not mix the two polling interfaces on one client. This low-level interface is also used internally by NET_SESSION.
 
 NET_ROOM_REQUEST selects the directory operation. CREATE/UPDATE receive NET_ROOM_OPTIONS; JOIN supplies the room ID, password and optional returning 32-bit token. SIGNAL supplies the target token, NET_OFFER/NET_ANSWER and complete nul-terminated SDP. TRANSFER supplies the successor token. LIST, POLL and LEAVE need no additional fields. CREATE starts in the lobby; playing applies to UPDATE. Options contain a printable name, capacity, join flag, password and up to 256 bytes of opaque game data. A null password on UPDATE preserves it; an empty password opens the room.
 
@@ -82,13 +164,17 @@ Create returns HTTP 201; other successful requests return 200. Errors use `{erro
 
 Public room fields are id, name, protected, max_players, players, join_in_progress, playing, revision and opaque metadata. Private room fields additionally include founder/host tokens, epoch, retained member tokens/online flags/connection generations, heartbeat_ms and ice_servers. Passwords and signaling are absent from public listings. Names/passwords use printable ASCII, at most 48/64 characters; metadata is an object up to 2 KiB encoded as JSON. Empty password opens the room. The ephemeral password verifier is salted SHA-256; this is room access control, not a password account system.
 
-The first release permits 1–8 active participants, 64 retained identities per room and 64 rooms per game. Admission reserves a human seat immediately, before car selection. Game-specific readiness, AI replacement, frag/time settings and map availability remain client/host rules. Updates require the current host and matching revision/epoch so simultaneous admission cannot silently race match start or capacity reduction.
+The first release permits 1–8 active participants, 64 retained identities per room and 64 rooms per game. Admission reserves a human seat immediately, before participant selection. Game-specific readiness, AI replacement, score/time settings and map availability remain client/host rules. Updates require the current host and matching revision/epoch so simultaneous admission cannot silently race match start or capacity reduction.
 
 Member operations carry the caller's connection generation, SIGNAL also carries to_connection, and signal messages include the sender's connection. Missing request generations mean the first connection only. These public counters fence stale work within the selected token model; they add no impersonation protection. A generation never wraps; an exhausted counter rejects another admission.
 
 Each sender increments id from 1. Retrying its latest accepted id is idempotent; older IDs and gaps return 409. Each recipient gets its own increasing sequence. Poll repeats messages until ack acknowledges their sequence; acknowledge only after successfully delivering them to net_signal. Queues hold at most 256 KiB of SDP per room and 64 messages per recipient; full queues return 429 without consuming the send ID. A new endpoint may need to cancel/rebuild its PeerConnections after an interrupted handshake.
 
 Members renew presence through poll at the supplied 30-second heartbeat interval. After 90 seconds without service activity they become offline; the first remaining online member becomes the directory owner and its epoch increases. Gameplay timeout/election is separate and must synchronize directory ownership before publishing host-only settings. Returning founders are not promoted automatically before world synchronization; the current owner calls transfer when ready. All-offline rooms disappear from listings and expire after ten minutes without activity. Alarms and subsequent requests perform expiry.
+
+With NET_SESSION_CONFIG.fast_recovery, playing sessions poll every second. The host includes recovery_epoch in its poll. A prepared guest with a loaded active slot includes it after two seconds without a new applied snapshot or confirmed simulation tick. A lobby spectator cannot claim fast recovery. For every game in GAMES, the directory accepts a claim against the current epoch after four seconds of host silence. Without a previous heartbeat for that epoch, the first claim starts the grace period. A successful claim increments the epoch and marks the former host offline. LAN uses four seconds of missing host heartbeats for prepared clients with a backup or confirmed live replica.
+
+In fixed command games, call `net_session_command_confirmed(session, match, tick)` on the guest after comparing its live simulation with the host at the same nonzero tick. Only confirm a state the guest can resume independently. Repeating the same tick does not refresh the timeout. A match, seed, host, epoch, host connection or active slot change invalidates the confirmation. The call neither publishes a snapshot nor acknowledges a checkpoint. Continue to use a full addressed snapshot for reconnecting players. Snapshot clients that already call `net_session_state_applied` do not need this call.
 
 The user-selected 32-bit token is the only reconnect/member credential. Members learn each other's tokens. Consequently this protocol deliberately provides no protection against impersonation by someone who knows or guesses a token. Do not advertise authenticated player identity or anti-cheat guarantees. Room passwords do not repair that limitation.
 
@@ -114,6 +200,6 @@ Native fixtures cover directed and subnet-broadcast discovery, a host plus seven
 
 `python -B tools/deploy_net.py --deploy-script PATH_TO_EXISTING_DEPLOY_BAT --account ACCOUNT_ID --dry-run` uses the pinned Wrangler version, existing runtime, proxy and OAuth setup from the user's existing deploy script. Omit --dry-run to publish the dedicated Worker. It leaves the Pages site unchanged and does not create paid subscriptions. --local starts a local Wrangler development server. Never include API tokens in source, command arguments, output or game packages.
 
-The supplied service keeps TURN disabled and publishes `stun:stun.cloudflare.com:3478`. Free service quotas still apply; overload returns errors instead of promising unlimited availability. STUN alone cannot connect every NAT/firewall combination. Enabling TURN later requires an operator-provided credential issuer and an explicitly approved billing policy; the transport already accepts TURN configuration.
+The directory defaults to Cloudflare STUN. The GAMES allowlist controls discovery, private TURN issuance and fast recovery together. Each added game shares the provider quota. Set the Worker secret `TURNIX_API_TOKEN` with Wrangler's interactive secret prompt. Never put this value in client code or Wrangler configuration. With the secret configured, private room responses for two or more online players include temporary Turnix credentials. The directory requests a one-hour lifetime, reuses credentials per member and connection for 50 minutes in memory and retries after 15 seconds on failure. Public listings and /v1/ice never expose credentials. /health reports configuration only. Quota exhaustion or provider failure leaves direct ICE available. Remove the secret to disable new issuance.
 
 Tools/tests cover the actual C backends, native/browser interoperation, directory cancellation/backpressure/status and real deployed API operations. Their results do not prove gameplay prediction, host migration, eight-player simulation, independent-network NAT traversal or final game delivery. Those are consuming-project acceptance checks.

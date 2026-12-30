@@ -219,6 +219,9 @@ extern "C"
     } XportFmvPlayback;
 
     sint32 xport_fmv_play_configured(const char *path, uint32 last_frame, sint32 repeat, const XportFmvPlayback *playback);
+    /* decode custom native frames into MDEC command words; zero means success */
+    typedef sint32 (*XportFmvDecode)(const uint32 *source, uint32 source_bytes, uint32 *output, uint32 output_words);
+    sint32 xport_fmv_play_decoded(const char *path, uint32 last_frame, sint32 repeat, const XportFmvPlayback *playback, XportFmvDecode decode);
     sint32 xport_fmv_play_presented(const char *path, uint32 last_frame, sint32 repeat, const XportFmvPresentation *presentation);
     sint32 xport_fmv_ready(void);
     typedef struct XportFmvAudioRemainder XportFmvAudioRemainder;
@@ -247,6 +250,7 @@ extern "C"
     sint32 xport_fmv_set_native_source(const char *logical_path, const char *prepared_path);
     // Open a source session without an owned game loop
     sint32 xport_fmv_open(const char *path);
+    sint32 xport_fmv_open_decoded(const char *path, XportFmvDecode decode);
     // Return 0 while waiting, 1 for RGB24, 2 at EOF and -1 on error
     sint32 xport_fmv_next(uint8 *rgb, uint32 capacity, XportFmvFrame *frame);
     void xport_fmv_pause(sint32 paused);
@@ -285,6 +289,18 @@ extern "C"
     void xport_present_complete(void);
     sint32 xport_input_init(void);
     sint32 xport_poll(void);
+#if defined(AP_WIN) || defined(AP_WEB)
+    typedef struct
+    {
+        sint32 dx, dy, x, y, width, height, wheel;
+        uint8 keys[256], axes[2][4];
+        uint32 buttons[2];
+    } XportDesktopInput;
+
+    void xport_pointer_mode(sint32 capture);
+    void xport_mouse_pending(sint32 *dx, sint32 *dy, sint32 *aim);
+    sint32 xport_desktop_input(XportDesktopInput *out);
+#endif
     uint32 xport_input_read(sint32 controller);
     sint32 xport_input_analog(sint32 controller, uint8 axes[4]);
     sint32 xport_input_rumble_supported(sint32 controller);
@@ -308,6 +324,9 @@ extern "C"
     } XPORT_TEXT_FRAME;
 
     extern XPORT_TEXT_FRAME xport_text;
+    // receive captured text during each poll, including polls inside SDK waits
+    typedef void (*XportTextReceiver)(const XPORT_TEXT_FRAME *frame);
+    void xport_text_receiver(XportTextReceiver receiver);
     // capture masks keyboard PAD/hotkeys until the captured keys are released
     void xport_text_capture(sint32 enabled);
     sint32 xport_window_init(void);

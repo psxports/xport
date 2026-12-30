@@ -16,6 +16,7 @@ from xport_project import load_project, atomic_json
 TOKEN = re.compile(
     r'(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)'
     r'|(?P<literal>(?:u8|u|U|L)?"(?:\\.|[^"\\])*"|(?:u|U|L)?\'(?:\\.|[^\'\\])*\')'
+    r'|(?P<raw_prefix>(?:u8|u|U|L)?R")'
     r'|(?P<identifier>[A-Za-z_][A-Za-z_0-9]*)'
     r'|(?P<number>(?:\.?[0-9])(?:[eEpP][+-]|[A-Za-z_0-9.])*)'
     r'|(?P<operator>%:%:|>>=|<<=|->\*|\.\.\.|::|->|\.\*|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||\+=|-=|\*=|/=|%=|&=|\^=|\|=|##|<:|:>|<%|%>|%:|[^\s])'
@@ -37,10 +38,10 @@ def file_sha256(path):
 
 def tokens(text):
     text = re.sub(r'\\\r?\n', '', text)
-    if re.search(r'\b(?:u8|u|U|L)?R"', text):
-        raise ValueError('Raw C++ strings require AST review; lexical comparison refused')
     result = []
     for match in TOKEN.finditer(text):
+        if match.lastgroup == 'raw_prefix':
+            raise ValueError('Raw C++ strings require AST review; lexical comparison refused')
         if match.lastgroup != 'comment':
             result.append(match.group())
     # Directive line boundaries can change macro meaning even with identical tokens

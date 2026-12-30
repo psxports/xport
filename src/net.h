@@ -165,6 +165,7 @@ extern "C"
         NET_SIGNAL signal;
         const void *data;
         uint32 size;
+        uint32 recovery_epoch;
     } NET_ROOM_REQUEST;
 
     typedef struct NET_ROOM_INFO
@@ -243,6 +244,189 @@ extern "C"
     void net_lan_disconnect(NET_LAN *lan, uint32 connection);
     sint32 net_lan_poll(NET_LAN *lan, NET_LAN_EVENT *event, void *data, uint32 capacity);
     void net_lan_close(NET_LAN *lan);
+
+    typedef struct NET_SESSION_INPUT
+    {
+        // held buttons; the simulation derives edges and combo history
+        uint16 buttons, raw_buttons;
+        uint32 axes;
+        sint16 type;
+    } NET_SESSION_INPUT;
+
+    typedef struct NET_SESSION_CONFIG
+    {
+        const char *game;
+        char metadata_tag[4], packet_tag[4], lan_tag[4];
+        uint32 protocol, stages, choices, lan_game;
+        uint16 lan_port;
+        uint64 (*clock)(void);
+        sint32 manual_handoff;
+        sint32 fast_recovery;
+    } NET_SESSION_CONFIG;
+
+    enum
+    {
+        NET_SESSION_CAPACITY = 8,
+        NET_SESSION_ENTITY_BITS = 13,
+        NET_SESSION_ENTITY_SLOTS = (1 << NET_SESSION_ENTITY_BITS) - 1,
+        NET_SESSION_ROOMS = 64,
+        NET_SESSION_NAME_LIMIT = 16,
+        NET_SESSION_TEXT_LIMIT = 32,
+        NET_SESSION_CHAT_LINES = 16,
+        NET_SESSION_STATE_LIMIT = 16 * 1024 * 1024
+    };
+
+    typedef struct NET_SESSION_SETTINGS
+    {
+        uint32 stage, maximum, score_limit, minutes;
+        sint32 fill_bots, join_in_progress;
+    } NET_SESSION_SETTINGS;
+
+    typedef struct NET_SESSION_PLAYER
+    {
+        // slot8 means scene preparation without an assigned simulation actor
+        uint32 token, choice, slot;
+        sint32 ready;
+        char name[NET_SESSION_NAME_LIMIT + 1];
+        sint32 resume;
+    } NET_SESSION_PLAYER;
+
+    typedef struct NET_SESSION_CHAT
+    {
+        uint32 sequence, author;
+        char name[NET_SESSION_NAME_LIMIT + 1];
+        char text[NET_SESSION_TEXT_LIMIT + 1];
+    } NET_SESSION_CHAT;
+
+    typedef struct NET_SESSION_ROOM
+    {
+        NET_ROOM_INFO directory;
+        NET_SESSION_SETTINGS settings;
+        sint32 compatible;
+    } NET_SESSION_ROOM;
+
+    typedef struct NET_SESSION_STANDINGS
+    {
+        uint32 elapsed, winner, choices[NET_SESSION_CAPACITY];
+        sint32 scores[NET_SESSION_CAPACITY];
+        char names[NET_SESSION_CAPACITY][NET_SESSION_NAME_LIMIT + 1];
+    } NET_SESSION_STANDINGS;
+
+    typedef struct NET_SESSION_VIEW
+    {
+        NET_SESSION_ROOM rooms[NET_SESSION_ROOMS], room;
+        NET_SESSION_PLAYER players[NET_SESSION_CAPACITY];
+        NET_SESSION_CHAT chat[NET_SESSION_CHAT_LINES];
+        uint32 room_count, player_count, chat_count;
+        uint32 token, revision, match, seed, loaded;
+        uint32 finished, returned;
+        NET_SESSION_STANDINGS standings;
+        sint32 prepared;
+        sint32 busy, admitted, starting;
+        char error[64];
+    } NET_SESSION_VIEW;
+
+    typedef struct NET_SESSION NET_SESSION;
+
+    typedef struct NET_SESSION_FRAME
+    {
+        uint32 tick, mask;
+        uint32 source[NET_SESSION_CAPACITY];
+        NET_SESSION_INPUT commands[NET_SESSION_CAPACITY];
+    } NET_SESSION_FRAME;
+
+    // the motion component is not a complete world checkpoint
+    typedef struct NET_SESSION_MOTION
+    {
+        uint32 entity, token, choice;
+        sint32 position[3], center[3], velocity[3], spin[3];
+        sint16 rotation[3][3];
+    } NET_SESSION_MOTION;
+
+    typedef struct NET_SESSION_MOTION_FRAME
+    {
+        uint32 tick, mask;
+        uint32 source[NET_SESSION_CAPACITY];
+        NET_SESSION_MOTION actors[NET_SESSION_CAPACITY];
+    } NET_SESSION_MOTION_FRAME;
+
+    typedef struct NET_SESSION_STATE
+    {
+        const uint8 *data;
+        uint32 size, tick, source[NET_SESSION_CAPACITY];
+    } NET_SESSION_STATE;
+
+    void net_session_defaults(NET_SESSION_SETTINGS *settings);
+    NET_SESSION *net_session_open(const NET_SESSION_CONFIG *config, const char *endpoint);
+    const NET_SESSION_VIEW *net_session_view(const NET_SESSION *session);
+    uint32 net_session_connection(const NET_SESSION *session, uint32 token);
+    sint32 net_session_peer_stats(const NET_SESSION *session, uint32 token, NET_STATS *stats);
+    sint32 net_session_host_connected(const NET_SESSION *session);
+    // requests are queued behind the current directory transaction
+    // recent successful Internet listing, including an empty directory
+    sint32 net_session_directory_ready(const NET_SESSION *session);
+    sint32 net_session_refresh(NET_SESSION *session);
+    sint32 net_session_create(NET_SESSION *session, const char *name, const char *password, const NET_SESSION_SETTINGS *settings);
+    sint32 net_session_join(NET_SESSION *session, const char *room, const char *password, uint32 token);
+    // null password preserves the current room password
+    sint32 net_session_configure(NET_SESSION *session, const char *name, const char *password, const NET_SESSION_SETTINGS *settings);
+    sint32 net_session_select(NET_SESSION *session, uint32 choice, const char *name, sint32 ready);
+    sint32 net_session_chat(NET_SESSION *session, const char *text);
+    sint32 net_session_can_start(const NET_SESSION *session);
+    sint32 net_session_start(NET_SESSION *session);
+    // acknowledge the actual scene load for this match, independently of choice Ready
+    sint32 net_session_loaded(NET_SESSION *session, uint32 match);
+    // the gameplay authority assigns a slot after actual scene preparation
+    sint32 net_session_player_loaded(const NET_SESSION *session, uint32 token);
+    void net_session_resume_decision(NET_SESSION *session, uint32 token, sint32 accepted);
+    sint32 net_session_assign_slot(NET_SESSION *session, uint32 token, uint32 slot);
+    sint32 net_session_finish(NET_SESSION *session, uint32 match, uint32 tick, const uint32 tokens[NET_SESSION_CAPACITY], const NET_SESSION_STANDINGS *standings);
+    sint32 net_session_return(NET_SESSION *session, uint32 match, uint32 tick);
+    // sample once per fixed tick; clients predict local input outside this owner
+    // reliable application commands for fixed-step games, delivered during poll
+    typedef void (*NET_SESSION_COMMAND_RECEIVER)(uint32 token, uint32 tick, uint32 input, uint32 checksum);
+    // opt in to a fixed roster with lobby-only admission during play
+    void net_session_waiting_room(NET_SESSION *session);
+    sint32 net_session_end_commands(NET_SESSION *session, uint32 match);
+    void net_session_command_receiver(NET_SESSION *session, NET_SESSION_COMMAND_RECEIVER receive);
+    // attest a live command replica after comparing it with the host at this tick
+    sint32 net_session_command_confirmed(NET_SESSION *session, uint32 match, uint32 tick);
+    // queue a complete fixed-step world for one loaded participant
+    sint32 net_session_command_checkpoint(NET_SESSION *session, uint32 token, uint32 match, uint32 tick, const uint8 *data, uint32 size);
+    // latest applied world tick for the current peer generation, zero while unknown
+    uint32 net_session_checkpoint_ack(const NET_SESSION *session, uint32 token, uint32 match);
+    sint32 net_session_command_send(NET_SESSION *session, uint32 token, uint32 match, uint32 tick, uint32 input, uint32 checksum);
+    sint32 net_session_step(NET_SESSION *session, uint32 match, uint32 tick, const NET_SESSION_INPUT *command, NET_SESSION_FRAME *frame);
+    // publish only after completing the authority simulation step
+    sint32 net_session_motion_publish(NET_SESSION *session, uint32 match, const NET_SESSION_MOTION_FRAME *frame);
+    sint32 net_session_motion_read(NET_SESSION *session, uint32 match, NET_SESSION_MOTION_FRAME *frame);
+    typedef uint32 (*NET_SESSION_STATE_WRITER)(uint8 *data, uint32 size);
+    // the writer must fill the exact size without polling or retaining the pointer
+    sint32 net_session_state_capture(NET_SESSION *session, uint32 match, uint32 tick, uint32 size, NET_SESSION_STATE_WRITER writer);
+    // slow links finish their previous frame independently
+    sint32 net_session_state_publish(NET_SESSION *session, uint32 match, uint32 tick, const uint8 *data, uint32 size);
+    // queue transfer to a synchronized member, zero cancels a pending selection
+    sint32 net_session_transfer(NET_SESSION *session, uint32 token);
+    sint32 net_session_handoff_wait(NET_SESSION *session, uint64 field);
+    void net_session_state_applied(NET_SESSION *session, uint32 tick);
+    // borrowed data survives until the next poll, publish or close
+    sint32 net_session_state_read(NET_SESSION *session, uint32 match, NET_SESSION_STATE *state);
+    // an in-flight create/join is drained and left before cancellation completes
+    sint32 net_session_leave(NET_SESSION *session);
+    void net_session_poll(NET_SESSION *session);
+    // close cancels outstanding work; normally finish net_session_leave first
+    void net_session_close(NET_SESSION *session);
+
+    typedef struct NET_SESSION_REPLAY
+    {
+        const NET_SESSION_FRAME *history;
+        uint32 capacity, slot, acknowledged, count;
+    } NET_SESSION_REPLAY;
+
+    typedef sint32 (*NET_SESSION_SIMULATE)(const NET_SESSION_INPUT commands[NET_SESSION_CAPACITY]);
+    // validate the complete input range before replacing the predicted world
+    sint32 net_session_replay_plan(NET_SESSION_REPLAY *plan, const NET_SESSION_FRAME *history, uint32 capacity, uint32 slot, uint32 current, uint32 previous, uint32 acknowledged, sint32 final);
+    sint32 net_session_replay(const NET_SESSION_REPLAY *plan, NET_SESSION_INPUT commands[NET_SESSION_CAPACITY], NET_SESSION_SIMULATE simulate);
 
     #if defined(__cplusplus)
 }

@@ -72,6 +72,21 @@ class DraftDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.statuses(), statuses_before)
         self.assertEqual(self.ledger_path.read_bytes(), ledger_before)
 
+    def test_complete_statement_macro_binding_and_incremental_refresh(self):
+        text=('#define sub_80012340(context) \\\n    do { FUNCTION_MARKER(0x80012340, "MAIN"); capture(context); } while (0)\n')
+        path=self.source('capture.h',text)
+        ledger=[{'image':'MAIN','address':ADDRESS,'source':'src/capture.h','semantic_name':SYMBOL}]
+        statuses=self.statuses()
+        self.populate(ledger)
+        row=self.rows()[0]
+        self.assertEqual(row[2:4],('src/capture.h',SYMBOL))
+        old_hash=row[-1]
+        path.write_text(path.read_text().replace('capture(context)','restore(context)'))
+        with sqlite3.connect(self.database) as db:
+            source_index.incremental_source_refresh(db,self.root,ledger,['src/capture.h'])
+        self.assertNotEqual(self.rows()[0][-1],old_hash)
+        self.assertEqual(self.statuses(),statuses)
+
     def test_same_address_in_two_images_does_not_guess_image(self):
         self.source()
         with sqlite3.connect(self.database) as db:

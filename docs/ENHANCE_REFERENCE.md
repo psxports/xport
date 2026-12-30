@@ -1,6 +1,34 @@
 # Enhancement technical contracts
 
-Read only the section required by the current planned item. Task lifecycle: [ENHANCE.md](ENHANCE.md). API contracts: [VID.md](VID.md).
+Task lifecycle: [ENHANCE.md](ENHANCE.md). API contracts: [VID.md](VID.md).
+
+## Planning coverage
+
+Start from the user request and the [implementation contract](ENHANCE.md#implementation-contract). For full `enhance`, review the applicable requirements in sections 1-12, including subsections, before grouping work. Use section 13 for diagnosis. For an explicitly narrower request, review the affected sections and their dependencies. Preserve the scope and targets the user chose.
+
+In the existing [project context](CONTEXT.md), map each requirement to a numbered item, its source section, the affected game boundary, an observable check and the evidence needed to pass it. Group related requirements only if each stays independently checkable. Keep unresolved applicability open. For exclusions record the user restriction, absent game feature or unmet conditional trigger and its basis. Existing implementations need current evidence. Use the same records on resumption.
+
+| Sections | Check separately when planning |
+| --- | --- |
+| 1-3 | OG/HD selection per complete frame, native HD inputs, single execution of state changes, GPU state and transfers, original pause layout and frozen redraw where applicable |
+| 4-6 | Render-only float math, both producers' cadence, interpolation and discontinuities including effects, viewport visibility, UI anchors and split layouts |
+| 7 | Highest available source detail, removal of affine-only subdivision, GPU transforms and lighting, near/far clipping, depth-based 3D visibility |
+| 8-9.1 | Compact source geometry and index ranges, VRAM and CLUT decoding, selective bilinear filtering, nearest UI, atlas bounds and STP coverage |
+| 10-11 | Persistent static geometry, per-view visibility indices, batching, depth writes, ordered effects and blend passes, existing atmosphere and shared flare behavior |
+| 12 | Resource ownership and teardown, integration scenarios, actual target checks and remaining limitations |
+
+These prompts supplement the section text. Preserve existing effects. Apply the specific conditions for continuous fog, new dynamic reflections, shadows and local lights. The checklist does not request new effects or additional delivery platforms.
+
+**Check the geometry source before selecting the architecture.** For each 3D asset family trace the source mesh through distance selection, subdivision, CPU rejection and packet emission. Identify where HD can still access the original geometry and where required state changes run once. A packet observer downstream of those decisions cannot recover discarded detail or visibility. Keep OG decisions intact. When a reference project is named, compare the corresponding source, cache and submission boundaries and record relevant differences.
+
+For example, split the checks for [section 7](#7-move-transforms-and-lighting-into-vertex-shaders) even if they share one item:
+
+- LOD: inspect the selected mesh on both sides of an original distance threshold. HD retains the highest available detail and OG follows its original selector
+- Subdivision: trace a face that OG splits for affine correction. Verify HD submits ordinary triangles from the unsplit face with perspective-correct UVs while preserving shape, markings and material seams
+- Depth: verify the projection and pass state, then check intersecting opaque surfaces and an ordered effect from the same camera
+
+Before implementation and again before completion, compare the requirements with the plan in both directions. Add missing checks to the owning item. A successful build or plausible screenshot cannot establish mesh selection, topology, pass state or timing. Collect evidence during the checks allowed by [BUILD_POLICY.md](BUILD_POLICY.md).
+
 ## 1. Separate the two frame producers
 
 Retain the original PsyQ/GTE/software-raster path as OG. Implement HD as a separate producer of geometry and VID commands. HD does not need to emulate PsyQ packets or ordering tables; it consumes the game's native objects, source geometry, camera, lights and texture identifiers.

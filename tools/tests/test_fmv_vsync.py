@@ -12,7 +12,7 @@ class FmvVsyncTests(unittest.TestCase):
     def test_callback_domains_survive_fullscreen_save_restore(self):
         psx = (ROOT / 'src/psx.c').read_text()
         movie = (ROOT / 'src/xport_fmv.c').read_text()
-        entry = fixture.function(movie, 'xport_fmv_play_configured')
+        entry = fixture.function(movie, 'xport_fmv_play_decoded')
         begin = entry.index('    {\n        PsxVsyncCallbacks disabled')
         save = entry[begin:entry.index('    fmv.sync =', begin)]
         close = fixture.function(movie, 'fmv_close')

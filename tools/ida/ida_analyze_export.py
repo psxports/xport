@@ -78,10 +78,51 @@ def apply_function_boundaries(cfg):
   owner=ida_funcs.get_func(start)
   if owner and owner.start_ea!=start:raise RuntimeError('Reviewed boundary overlaps another owner')
   if owner:ida_funcs.del_func(start)
-  idc.create_insn(end-4)
+  ida_bytes.del_items(start,ida_bytes.DELIT_SIMPLE,end-start)
+  for ea in range(start,end,4):idc.create_insn(ea)
   if not ida_funcs.add_func(start,end):raise RuntimeError('Cannot apply reviewed boundary '+hx(start))
   fn=ida_funcs.get_func(start)
   if fn.start_ea!=start or fn.end_ea!=end:raise RuntimeError('Reviewed boundary not retained')
+
+def reviewed_fallthrough_prefixes(cfg):
+ result={}
+ for row in cfg.get('reviewed_fallthrough_prefixes',[]):
+  start,end,tail_end=row['start'],row['end'],row['tail_end']
+  if start%4 or end%4 or tail_end%4 or not start<end<tail_end or start in result:
+   raise RuntimeError('Invalid reviewed fallthrough prefix')
+  if not any(lo<=start<tail_end<=hi for lo,hi in cfg['code_ranges']):
+   raise RuntimeError('Reviewed prefix escapes a bounded code range')
+  review_path=row['review_file']
+  with open(review_path,'rb') as stream:review_raw=stream.read()
+  if hashlib.sha256(review_raw).hexdigest()!=row['review_sha256']:
+   raise RuntimeError('Changed fallthrough prefix review')
+  review=json.loads(review_raw.decode('utf-8-sig'))
+  if (review.get('image')!=cfg['image'] or int(review['actual_entry'],0)!=start or
+      int(review['inventory_address'],0)!=end or review['original_size']!=tail_end-end or
+      review['original_sha256']!=row['tail_sha256'] or review['code_sha256']!=row['code_sha256'] or
+      review['prefix_code']!=row['prefix_code']):
+   raise RuntimeError('Fallthrough review does not bind this prefix and tail')
+  prefix=ida_bytes.get_bytes(start,end-start)
+  tail=ida_bytes.get_bytes(end,tail_end-end)
+  if (prefix is None or tail is None or prefix.hex()!=row['prefix_code'] or
+      hashlib.sha256(tail).hexdigest()!=row['tail_sha256'] or
+      hashlib.sha256(prefix+tail).hexdigest()!=row['code_sha256']):
+   raise RuntimeError('Changed fallthrough prefix or frozen tail bytes')
+  for offset in range(0,len(prefix),4):
+   word=int.from_bytes(prefix[offset:offset+4],'little');op=word>>26
+   if op in (1,2,3,4,5,6,7,16,17,18,19) or op==0 and word&63 in (8,9,12,13):
+    raise RuntimeError('Reviewed prefix contains a control transfer')
+  successor=ida_funcs.get_func(end);owner=ida_funcs.get_func(start)
+  if successor is None or successor.start_ea!=end or successor.end_ea!=tail_end:
+   raise RuntimeError('Reviewed prefix has no unchanged frozen successor')
+  if list(idautils.Chunks(end))!=[(end,tail_end)]:
+   raise RuntimeError('Reviewed prefix requires one contiguous frozen tail')
+  if owner is not None and (owner.start_ea!=start or owner.end_ea!=end):
+   raise RuntimeError('Reviewed prefix overlaps an independent function')
+  result[start]=dict(start=start,end=end,tail_end=tail_end,review_file=review_path,
+    review_sha256=row['review_sha256'],code_sha256=row['code_sha256'],
+    scope='fallthrough code retained by reviewed full entry; not an independent original function')
+ return result
 
 def apply_gp(cfg):
  directive=getattr(idc,'process_config_line',ida_idp.process_config_directive)
@@ -167,12 +208,14 @@ def main():
   for lo,hi in cfg['code_ranges']:ida_auto.plan_and_wait(lo,hi)
   ida_auto.auto_wait()
  apply_function_boundaries(cfg)
+ prefix_reviews=reviewed_fallthrough_prefixes(cfg)
  gp_verification=verify_gp(cfg)
  records=[];edges=[];xrefs=[];indirect=[];fail=[];ctree_fail=[]
  hexok=ida_hexrays.init_hexrays_plugin()
  ctree_addresses=set(cfg.get('ctree_addresses',[]))
  for ea in idautils.Functions():
   if not any(lo<=ea<hi for lo,hi in cfg['code_ranges']):continue
+  if ea in prefix_reviews:continue
   fn=ida_funcs.get_func(ea);chunks=list(idautils.Chunks(ea));name=ida_funcs.get_func_name(ea)
   body=[];raw=b'';instructions=[]
   for a in idautils.FuncItems(ea):
@@ -214,7 +257,7 @@ def main():
  for s in idautils.Strings():strings.append(dict(address=s.ea,length=s.length,text=str(s)))
  dump(out+'/strings.json',strings)
  segments=[dict(start=a,end=ida_segment.getseg(a).end_ea,name=ida_segment.get_segm_name(ida_segment.getseg(a)),kind=ida_segment.get_segm_class(ida_segment.getseg(a))) for a in idautils.Segments()]
- dump(out+'/export-report.json',dict(image=cfg['image'],ida=ida_kernwin.get_kernel_version(),hexrays=ida_hexrays.get_hexrays_version() if hexok else None,python=sys.version,gp=cfg['gp'],gp_verification=gp_verification,config=cfg,segments=segments,functions=len(records),pseudocode=len(records)-len(fail),failures=len(fail),ctree_requested=len(ctree_addresses),ctree_exported=len(ctree_addresses)-len(ctree_fail),ctree_failures=len(ctree_fail)))
+ dump(out+'/export-report.json',dict(image=cfg['image'],ida=ida_kernwin.get_kernel_version(),hexrays=ida_hexrays.get_hexrays_version() if hexok else None,python=sys.version,gp=cfg['gp'],gp_verification=gp_verification,config=cfg,segments=segments,functions=len(records),pseudocode=len(records)-len(fail),failures=len(fail),ctree_requested=len(ctree_addresses),ctree_exported=len(ctree_addresses)-len(ctree_fail),ctree_failures=len(ctree_fail),reviewed_fallthrough_prefixes=list(prefix_reviews.values())))
  write(out+'/'+cfg['image']+'.lst','\n'.join(open(out+'/functions/%08X.lst'%r['address'],encoding='utf8').read() for r in records))
  write(out+'/'+cfg['image']+'.map','\n'.join('%08X %s'%(s['address'],s['name']) for s in names)+'\n')
  ida_loader.save_database(idc.get_idb_path(),0)

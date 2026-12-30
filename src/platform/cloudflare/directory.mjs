@@ -157,6 +157,40 @@ function privateRoom(room)
         heartbeat_ms: 30000, ice_servers: STUN};
 }
 
+async function turnixServers(secret)
+{
+    secret = secret.trim();
+    if (!/^[\x21-\x7e]+$/.test(secret))
+        throw new Error('turn_config');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    let response, data;
+    try
+    {
+        response = await fetch('https://turnix.io/api/v1/credentials/ice', {
+            method: 'POST', redirect: 'manual', signal: controller.signal,
+            headers: {'Authorization': 'Bearer ' + secret, 'Content-Type': 'application/json', 'Accept': 'application/json'},
+            body: JSON.stringify({ttl: 3600})
+        });
+        if (!response.ok)
+            throw new Error('turn_http_' + response.status);
+        data = await response.json();
+    }
+    finally
+    {
+        clearTimeout(timer);
+    }
+    const relay = data?.iceServers?.find(server => server.username && server.credential);
+    if (!relay || ![relay.username, relay.credential].every(s => typeof s === 'string' && s.length < 256 && !s.includes('\0')))
+        throw new Error('invalid_credentials');
+    // browsers support TLS over TCP, but not turns over UDP
+    const urls = relay.urls.filter(url => typeof url === 'string' &&
+        /^(turn:[a-z0-9-]+\.turnix\.io:3478\?transport=(udp|tcp)|turns:[a-z0-9-]+\.turnix\.io:443\?transport=tcp)$/.test(url));
+    if (!urls.length || urls.length > 3)
+        throw new Error('invalid_relay');
+    return {ice_servers: [...STUN, {urls, username: relay.username, credential: relay.credential}], turn_status: 'ready'};
+}
+
 export class XportDirectory
 {
     constructor(ctx, env)
@@ -165,6 +199,7 @@ export class XportDirectory
         this.env = env;
         this.now = Date.now;
         this.rates = new Map();
+        this.relays = new Map();
     }
 
     async fetch(request)
@@ -173,7 +208,7 @@ export class XportDirectory
         {
             const value = request.method === 'POST' ? await body(request) : {};
             // one object serializes admissions, ownership and mailbox acknowledgments
-            return await this.ctx.blockConcurrencyWhile(async () =>
+            const response = await this.ctx.blockConcurrencyWhile(async () =>
             {
                 try
                 {
@@ -184,11 +219,55 @@ export class XportDirectory
                     return failure(error);
                 }
             });
+            // never hold the directory lock across a provider request
+            if (!this.env.TURNIX_API_TOKEN || !response.ok || request.method !== 'POST' ||
+                /\/(signal|leave)$/.test(new URL(request.url).pathname))
+                return response;
+            const result = await response.json();
+            const room = result.room;
+            if (room && room.players > 1)
+            {
+                const member = room.members.find(item => item.online && item.token === (result.token ?? value.token));
+                if (member)
+                    Object.assign(room, await this.iceServers(room.id, member));
+            }
+            return reply(result, response.status);
         }
         catch (error)
         {
             return failure(error);
         }
+    }
+
+    iceServers(room, member)
+    {
+        const key = room + ':' + member.token + ':' + member.connection;
+        const now = this.now();
+        const cached = this.relays.get(key);
+        if (cached && cached.until > now)
+            return cached.servers;
+        for (const [id, entry] of this.relays)
+        {
+            if (entry.until <= now)
+                this.relays.delete(id);
+        }
+        if (this.relays.size >= MAX_ROOMS * 8)
+            this.relays.delete(this.relays.keys().next().value);
+        const entry = {until: now + 3000000};
+        entry.servers = turnixServers(this.env.TURNIX_API_TOKEN).catch(error =>
+        {
+            entry.until = this.now() + 15000;
+            // restrict diagnostics to a fixed set of categories and numeric runtime codes
+            const runtime = /(?:internal error|network connection lost|fetch failed|invalid header|not allowed|not supported|disconnected|exceeded|blocked|subrequest|[0-9]{4}: )/i.exec(error.message);
+            if (runtime)
+                console.warn('turn_request', runtime[0].toLowerCase());
+            const reason = /^(turn_http_[0-9]{3}|turn_config|invalid_credentials|invalid_relay)$/.test(error.message) ?
+                error.message : ['TimeoutError', 'AbortError'].includes(error.name) ? 'turn_timeout' :
+                    error.name === 'SyntaxError' ? 'turn_response' : error.name === 'TypeError' ? 'turn_type' : 'turn_unavailable';
+            return {ice_servers: STUN, turn_status: reason};
+        });
+        this.relays.set(key, entry);
+        return entry.servers;
     }
 
     async sweep()
@@ -368,7 +447,10 @@ export class XportDirectory
             return reply(action === 'leave' ? {} : {room: privateRoom(room)});
         }
         requireValue(member?.online, 403, 'member_not_found');
-        let changed = this.now() - member.seen >= 20000;
+        const owner = room.playing && room.host === member.token;
+        if (owner && value.recovery_epoch === room.epoch)
+            room.leaseEpoch = room.epoch;
+        let changed = owner || this.now() - member.seen >= 20000;
         if (changed)
         {
             member.seen = this.now();
@@ -379,6 +461,28 @@ export class XportDirectory
         {
             const ack = value.ack ?? 0;
             requireValue(Number.isSafeInteger(ack) && ack >= 0 && ack < member.next);
+            // serialize takeover with the current owner's heartbeat and epoch
+            if (room.playing && value.recovery_epoch === room.epoch && member.token !== room.host)
+            {
+                const host = room.members.find(peer => peer.online && peer.token === room.host);
+                if (host && room.leaseEpoch !== room.epoch)
+                {
+                    room.leaseEpoch = room.epoch;
+                    host.seen = this.now();
+                    changed = true;
+                }
+                else if (host && this.now() - host.seen >= 4000)
+                {
+                    host.online = false;
+                    host.messages = [];
+                    room.host = member.token;
+                    room.epoch++;
+                    room.revision++;
+                    room.leaseEpoch = room.epoch;
+                    member.seen = this.now();
+                    changed = true;
+                }
+            }
             if (member.messages.some(message => message.sequence <= ack))
             {
                 member.messages = member.messages.filter(message => message.sequence > ack);
@@ -487,7 +591,7 @@ export default {
             }
             if (url.pathname === '/health' && request.method === 'GET')
             {
-                return reply({service: 'xport-net', version: 1, turn: false});
+                return reply({service: 'xport-net', version: 1, turn: !!env.TURNIX_API_TOKEN});
             }
             if (url.pathname === '/v1/ice' && request.method === 'GET')
             {

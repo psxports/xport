@@ -502,9 +502,143 @@ static void platform_text_changed(void)
 
 #include "../text_input.h"
 
+static XportDesktopInput desktop;
+static uint8 desktop_pressed[256];
+static uint8 desktop_capture, desktop_enabled, desktop_saved;
+static POINT desktop_origin;
+
+static BOOL desktop_receives_input(void)
+{
+    BOOL active = FALSE;
+    DWORD size;
+    return GetUserObjectInformationA(GetThreadDesktop(GetCurrentThreadId()), UOI_IO, &active, sizeof(active), &size) && active;
+}
+
+static void desktop_cursor_at(HWND window, POINT client)
+{
+    RECT rect;
+    BOOL inside = GetClientRect(window, &rect) && PtInRect(&rect, client);
+    SetCursor(desktop_capture && inside ? NULL : LoadCursor(NULL, IDC_ARROW));
+}
+
+static void desktop_reset_mouse(void)
+{
+    desktop.dx = desktop.dy = desktop.wheel = 0;
+    desktop.x = desktop.y = -1;
+    memset(desktop_pressed, 0, sizeof(desktop_pressed));
+    desktop.keys[1] = desktop.keys[2] = 0;
+}
+
+static void desktop_release_mouse(void)
+{
+    if (!desktop_capture)
+        return;
+    /* clear ownership before ReleaseCapture sends WM_CAPTURECHANGED */
+    desktop_capture = 0;
+    RAWINPUTDEVICE mouse = {1, 2, RIDEV_REMOVE, NULL};
+    RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
+    if (GetCapture() == platform_window)
+        ReleaseCapture();
+    if (desktop_saved && desktop_receives_input())
+        SetCursorPos(desktop_origin.x, desktop_origin.y);
+    desktop_saved = 0;
+    SetCursor(LoadCursor(NULL, IDC_ARROW));
+    desktop_reset_mouse();
+}
+
+static void desktop_center_mouse(void)
+{
+    RECT rect;
+    /* a hidden test desktop must never move the user's cursor */
+    if (!desktop_capture || GetCapture() != platform_window || GetForegroundWindow() != platform_window || !desktop_receives_input() || !GetClientRect(platform_window, &rect) || !rect.right || !rect.bottom)
+        return;
+    POINT center = {rect.right / 2, rect.bottom / 2}, cursor;
+    if (!ClientToScreen(platform_window, &center) || !GetCursorPos(&cursor))
+        return;
+    if (!desktop_saved)
+    {
+        desktop_origin = cursor;
+        desktop_saved = 1;
+    }
+    if (cursor.x != center.x || cursor.y != center.y)
+        SetCursorPos(center.x, center.y);
+    if (GetCursorPos(&cursor) && ScreenToClient(platform_window, &cursor))
+        desktop_cursor_at(platform_window, cursor);
+}
+
+void xport_pointer_mode(sint32 capture)
+{
+    desktop_enabled = 1;
+    if (!capture || platform_pad_override || !platform_window || GetFocus() != platform_window || IsIconic(platform_window))
+    {
+        desktop_release_mouse();
+        return;
+    }
+    if (desktop_capture)
+    {
+        desktop_center_mouse();
+        return;
+    }
+    if (GetCapture())
+        return;
+    RAWINPUTDEVICE mouse = {1, 2, 0, platform_window};
+    if (!RegisterRawInputDevices(&mouse, 1, sizeof(mouse)))
+        return;
+    SetCapture(platform_window);
+    if (GetCapture() != platform_window)
+    {
+        mouse.dwFlags = RIDEV_REMOVE;
+        mouse.hwndTarget = NULL;
+        RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
+        return;
+    }
+    desktop_capture = 1;
+    desktop_reset_mouse();
+    desktop_center_mouse();
+}
+
+void xport_mouse_pending(sint32 *dx, sint32 *dy, sint32 *aim)
+{
+    /* preview raw motion without consuming the next simulation sample */
+    uint32 active = desktop_capture && GetFocus() == platform_window;
+    *dx = active ? desktop.dx : 0;
+    *dy = active ? desktop.dy : 0;
+    *aim = active && desktop.keys[VK_RBUTTON];
+}
+
+sint32 xport_desktop_input(XportDesktopInput *out)
+{
+    RECT rect;
+    if (platform_pad_override || !platform_window)
+        return 0;
+    if (GetFocus() != platform_window)
+    {
+        memset(out, 0, sizeof(*out));
+        memset(out->axes, 128, sizeof(out->axes));
+        return 1;
+    }
+    *out = desktop;
+    out->wheel = desktop.wheel / WHEEL_DELTA;
+    desktop.wheel %= WHEEL_DELTA;
+    for (uint32 i = 0; i < 256; ++i)
+    {
+        out->keys[i] |= desktop_pressed[i];
+    }
+    memset(desktop_pressed, 0, sizeof(desktop_pressed));
+    desktop.dx = desktop.dy = 0;
+    if (GetClientRect(platform_window, &rect) && out->x >= 0 && out->y >= 0 && out->x < rect.right && out->y < rect.bottom)
+    {
+        out->width = rect.right;
+        out->height = rect.bottom;
+    }
+    return 1;
+}
+
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
     uint32 button;
+    if ((message == WM_SYSKEYDOWN || message == WM_KEYDOWN) && wparam == VK_F4 && ((lparam & (1L << 29)) || GetKeyState(VK_MENU) < 0))
+        return SendMessage(window, WM_CLOSE, 0, 0);
     if ((message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && wparam == VK_RETURN && GetKeyState(VK_MENU) < 0)
     {
         switch_window_mode();
@@ -518,10 +652,13 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
             return DefWindowProc(window, message, wparam, lparam);
 #endif
         case WM_CLOSE:
+            desktop_release_mouse();
             platform_quit = 1;
             PostQuitMessage(0);
             return 0;
         case WM_DESTROY:
+            if (desktop_capture)
+                xport_pointer_mode(0);
             platform_quit = 1;
             platform_window = NULL;
             PostQuitMessage(0);
@@ -530,14 +667,75 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
             platform_window_width = LOWORD(lparam);
             platform_window_height = HIWORD(lparam);
             return 0;
+        case WM_INPUT:
+            if (desktop_capture)
+            {
+                RAWINPUT raw;
+                UINT size = sizeof(raw);
+                if (GetRawInputData((HRAWINPUT)lparam, RID_INPUT, &raw, &size, sizeof(raw.header)) != (UINT)-1 && raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE))
+                {
+                    desktop.dx += raw.data.mouse.lLastX;
+                    desktop.dy += raw.data.mouse.lLastY;
+                }
+            }
+            return DefWindowProc(window, message, wparam, lparam);
+        case WM_MOUSEWHEEL:
+            if (desktop_capture)
+            {
+                desktop.wheel += GET_WHEEL_DELTA_WPARAM(wparam);
+                return 0;
+            }
+            return DefWindowProc(window, message, wparam, lparam);
+        case WM_MOUSEMOVE:
+            if (desktop_capture)
+            {
+                POINT point = {(sint16)LOWORD(lparam), (sint16)HIWORD(lparam)};
+                desktop_cursor_at(window, point);
+            }
+            else if (desktop_enabled)
+            {
+                desktop.x = (sint16)LOWORD(lparam);
+                desktop.y = (sint16)HIWORD(lparam);
+            }
+            return DefWindowProc(window, message, wparam, lparam);
+        case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN:
+        case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
+            if (desktop_enabled)
+            {
+                uint32 key = message == WM_LBUTTONDOWN || message == WM_LBUTTONUP ? VK_LBUTTON : VK_RBUTTON;
+                desktop.x = (sint16)LOWORD(lparam);
+                desktop.y = (sint16)HIWORD(lparam);
+                desktop.keys[key] = message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN;
+                desktop_pressed[key] |= desktop.keys[key];
+            }
+            return DefWindowProc(window, message, wparam, lparam);
         case WM_SETCURSOR:
+            if (desktop_enabled)
+            {
+                if (LOWORD(lparam) != HTCLIENT)
+                    return DefWindowProc(window, message, wparam, lparam);
+                SetCursor(desktop_capture ? NULL : LoadCursor(NULL, IDC_ARROW));
+                return TRUE;
+            }
             if (!((DWORD)GetWindowLongA(window, GWL_STYLE) & WS_OVERLAPPEDWINDOW))
             {
                 SetCursor(NULL);
                 return TRUE;
             }
             return DefWindowProc(window, message, wparam, lparam);
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            desktop_release_mouse();
+            return DefWindowProc(window, message, wparam, lparam);
         case WM_KILLFOCUS:
+            if (desktop_capture)
+                xport_pointer_mode(0);
+            memset(&desktop, 0, sizeof(desktop));
+            desktop.x = desktop.y = -1;
+            memset(desktop.axes, 128, sizeof(desktop.axes));
+            memset(desktop_pressed, 0, sizeof(desktop_pressed));
             xinput_stop_rumble();
             memset(platform_pad_buttons, 0, sizeof(platform_pad_buttons));
             platform_text_blur();
@@ -556,6 +754,14 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
             return DefWindowProc(window, message, wparam, lparam);
         case WM_KEYDOWN:
         case WM_KEYUP:
+            if (desktop_enabled && wparam < 256)
+            {
+                desktop.keys[wparam] = message == WM_KEYDOWN;
+                if (!(lparam & (1L << 30)))
+                    desktop_pressed[wparam] |= desktop.keys[wparam];
+                if (wparam == VK_ESCAPE)
+                    wparam = VK_RETURN;
+            }
             if (platform_text_key((uint32)wparam + ((lparam & (1L << 24)) ? 256u : 0u), message == WM_KEYDOWN))
                 return 0;
             if (message == WM_KEYDOWN && !(lparam & (1L << 30)) && wparam >= VK_F1 && wparam <= VK_F12 && function_key_handler != NULL && function_key_handler((uint32)(wparam - VK_F1 + 1)))
@@ -605,6 +811,8 @@ sint32 xport_input_init(void)
     platform_pad_analog[0][4] = platform_pad_analog[1][4] = 0;
     platform_pad_analog[0][5] = platform_pad_analog[1][5] = 0;
     platform_pad_override = 0;
+    desktop.x = desktop.y = -1;
+    memset(desktop.axes, 128, sizeof(desktop.axes));
     platform_override_buttons = 0;
     if (_XInputGetState == NULL)
         if (!xinput_load("xinput1_3.dll"))
@@ -638,6 +846,8 @@ uint32 xport_input_read(sint32 controller)
     if (controller == 0 && platform_pad_override)
         return platform_override_buttons;
     uint32 buttons = xinput_read(controller, platform_pad_analog[controller]);
+    desktop.buttons[controller] = buttons;
+    memcpy(desktop.axes[controller], platform_pad_analog[controller], 4);
     if (buttons & ~platform_gamepad_buttons[controller])
         platform_input_type[controller] = 1;
     platform_gamepad_buttons[controller] = buttons;

@@ -170,6 +170,7 @@ def validate(root, profile, evidence):
         raise ValueError('Thread overlay is not the unchanged extracted file')
     selected_entries = []
     selected_indices = []
+    extent_proofs = []
     for route in review.get('resource_calls', []):
         owner = roles.get(route['owner'])
         if owner is None or not any(a <= route['site'] < route['site'] + 8 <= z for a, z in by_address[owner]['chunks']):
@@ -189,8 +190,14 @@ def validate(root, profile, evidence):
         if any(x >> 4 > 9 or x & 15 > 9 for x in msf):
             raise ValueError('Invalid original resource BCD position')
         m, s, f = [(x >> 4) * 10 + (x & 15) for x in msf]
-        if s >= 60 or f >= 75 or (m * 60 + s) * 75 + f - 150 != files[0]['lba'] or count != (len(original) + 2047) // 2048:
+        if s >= 60 or f >= 75 or (m * 60 + s) * 75 + f - 150 != files[0]['lba']:
             raise ValueError('Resource record selects another file extent')
+        if count != (len(original) + 2047) // 2048:
+            if count <= (len(original) + 2047) // 2048 or base + count * 2048 > 0x80200000:
+                raise ValueError('Resource record selects an invalid extended extent')
+            from overlay_gp_resource_extent import validate_extent
+            extent_proofs.append(validate_extent(root, review, extraction, overlay, index,
+                                                files[0]['lba'], count, _digest(raw_path)))
         selected_entries.append(entry)
     if not selected_entries or profile.get('entry') not in selected_entries:
         raise ValueError('Overlay entry has no reviewed original resource route')
@@ -230,4 +237,5 @@ def validate(root, profile, evidence):
             'task_base': task_base, 'record_gp_offset': 72, 'static_entries': selected_entries,
             'observed_entries': [], 'loader_review_sha256': _digest(review_path),
             'overlay_selector_proofs': selector_proofs,
+            'resource_extent_proofs': extent_proofs,
             'scope': 'Original resource/thread carrier and CODE GP preservation; no native thread or gameplay verification'}

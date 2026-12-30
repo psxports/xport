@@ -8,6 +8,6 @@
     "bindings": [{"name": "DIRECTORIES", "class_name": "XportDirectory"}]
   },
   "migrations": [{"tag": "v1", "new_sqlite_classes": ["XportDirectory"]}],
-  "vars": {"GAMES": "v8"},
+  "vars": {"GAMES": "v8,dr,tm3,moh,legend,rrj,t3,fightingforce,rr,nfs4"},
   "observability": {"enabled": false}
 }

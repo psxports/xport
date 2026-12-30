@@ -14,6 +14,7 @@ extern void xport_web_fmv_close(void);
 #endif
 
 static XportFmvBackend source_backend;
+static XportFmvDecode source_decode;
 static void *source_context;
 static sint32 source_active;
 static sint32 source_audio_active;
@@ -80,7 +81,7 @@ sint32 xport_fmv_set_backend(const XportFmvBackend *backend, void *context)
     return 1;
 }
 
-sint32 xport_fmv_open(const char *path)
+sint32 xport_fmv_open_decoded(const char *path, XportFmvDecode decode)
 {
     sint32 result;
     if (!path || source_active)
@@ -103,7 +104,13 @@ sint32 xport_fmv_open(const char *path)
 #endif
     }
     source_active = result > 0;
+    source_decode = source_active && !source_backend.open ? decode : NULL;
     return result;
+}
+
+sint32 xport_fmv_open(const char *path)
+{
+    return xport_fmv_open_decoded(path, NULL);
 }
 
 sint32 xport_fmv_next(uint8 *rgb, uint32 capacity, XportFmvFrame *frame)
@@ -153,6 +160,7 @@ void xport_fmv_close(void)
 #endif
     source_active = 0;
     source_audio_active = 0;
+    source_decode = NULL;
 }
 
 enum
@@ -304,14 +312,14 @@ static void fmv_clear_pages(uint32 width, uint32 height, uint32 page_stride)
 }
 
 #if !defined(AP_WEB)
-static sint32 xport_fmv_decode(uint32 *src, uint32 *vlc, uint32 *slice, const StHEADER *header, sint32 page, const XportFmvPresentation *presentation, uint32 page_stride, uint8 *rgb)
+static sint32 xport_fmv_decode(uint32 *src, uint32 *vlc, uint32 *slice, const StHEADER *header, sint32 page, const XportFmvPresentation *presentation, uint32 page_stride, uint8 *rgb, XportFmvDecode decode)
 {
     PSX_RECT rect;
     sint32 height;
     uint32 x, y;
     if (!fmv_rectangle(header->width, header->height, page, presentation, page_stride, &rect) || (src[0] & 0xFFFF) + 1 > FMV_VLC_WORDS)
         return 0;
-    if (DecDCTvlc(src, vlc) != 0)
+    if ((decode ? decode(src, header->frameSize, vlc, FMV_VLC_WORDS) : mdec_vlc_decode_span(src, header->frameSize, vlc, FMV_VLC_WORDS, NULL)) != 0)
         return 0;
     height = (header->height + 15) & ~15;
     DecDCTin(vlc, 3);
@@ -469,7 +477,7 @@ static sint32 fmv_native_next(uint8 *rgb, uint32 capacity, XportFmvFrame *frame)
         return -1;
     if (StGetNext(&src, &record) != 0)
         return 0;
-    progress = xport_fmv_decode(src, native_source.buffers->vlc, native_source.buffers->slice, &header, 0, NULL, 0, rgb);
+    progress = xport_fmv_decode(src, native_source.buffers->vlc, native_source.buffers->slice, &header, 0, NULL, 0, rgb, source_decode);
     StFreeRing(src);
     if (!progress)
     {
@@ -510,7 +518,7 @@ static uint32 fmv_read_buttons(const XportFmvPresentation *presentation, sint32 
     return xport_input_read(controller);
 }
 
-sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 repeat, const XportFmvPlayback *playback)
+sint32 xport_fmv_play_decoded(const char *path, uint32 final_frame, sint32 repeat, const XportFmvPlayback *playback, XportFmvDecode decode)
 {
     const XportFmvPresentation *presentation = playback ? playback->presentation : NULL;
     uint32 page_stride = playback ? playback->page_stride : 0;
@@ -550,7 +558,7 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
     buffers = (FmvBuffers *)malloc(sizeof(*buffers));
     if (buffers == NULL)
         return -1;
-    if (fmv_uses_source() ? xport_fmv_open(path) <= 0 :
+    if (fmv_uses_source() ? xport_fmv_open_decoded(path, decode) <= 0 :
 #if !defined(AP_WEB)
                           !cd_mount_stream_file(fmv_native_source_path(path))
 #else
@@ -705,7 +713,7 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
                     }
 #if !defined(AP_WEB)
                     else
-                        failed = !xport_fmv_decode(src, buffers->vlc, buffers->slice, header, page, composed ? NULL : presentation, composed ? 0 : page_stride, composed ? buffers->rgb : NULL);
+                        failed = !xport_fmv_decode(src, buffers->vlc, buffers->slice, header, page, composed ? NULL : presentation, composed ? 0 : page_stride, composed ? buffers->rgb : NULL, decode);
 #endif
                 }
                 if (!failed && composed)
@@ -822,6 +830,11 @@ sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 re
     if (interrupted_buttons)
         *interrupted_buttons = failed ? 0 : interruption;
     return failed ? -1 : skipped ? 2 : 1;
+}
+
+sint32 xport_fmv_play_configured(const char *path, uint32 final_frame, sint32 repeat, const XportFmvPlayback *playback)
+{
+    return xport_fmv_play_decoded(path, final_frame, repeat, playback, NULL);
 }
 
 sint32 xport_fmv_play_presented(const char *path, uint32 final_frame, sint32 repeat, const XportFmvPresentation *presentation)

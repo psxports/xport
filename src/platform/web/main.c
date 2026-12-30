@@ -297,6 +297,162 @@ EM_JS(void, xport_error, (const char *title, const char *message), {
     console.error(text);
 });
 
+// clang-format off
+EM_JS(void, web_pointer_mode, (sint32 capture), {
+    const canvas = Module.canvas;
+    let s = Module.xportDesktop;
+    if (!s)
+    {
+        s = Module.xportDesktop = {
+            keys: new Uint8Array(256), pressed: new Uint8Array(256),
+            capture: false, pending: false, dx: 0, dy: 0, wheel: 0, x: -1, y: -1,
+            touch: matchMedia('(pointer: coarse)').matches
+        };
+        const locked = () => document.pointerLockElement === canvas;
+        const resetMouse = () => {
+            s.dx = s.dy = s.wheel = 0;
+            s.keys[1] = s.keys[2] = s.pressed[1] = s.pressed[2] = 0;
+        };
+        const release = () => {
+            resetMouse();
+            if (locked()) document.exitPointerLock();
+        };
+        const blur = () => {
+            s.keys.fill(0);
+            s.pressed.fill(0);
+            s.x = s.y = -1;
+            release();
+        };
+        s.change = enabled => {
+            if (s.capture === enabled) return;
+            s.capture = enabled;
+            if (enabled) resetMouse();
+            else release();
+        };
+        window.addEventListener('blur', blur);
+        document.addEventListener('visibilitychange', () => { if (document.hidden) blur(); });
+        document.addEventListener('pointerlockchange', () => {
+            s.pending = false;
+            resetMouse();
+            if (locked() && (!s.capture || document.hidden || !document.hasFocus())) release();
+        });
+        document.addEventListener('pointerlockerror', () => { s.pending = false; });
+        const button = (key, down) => {
+            if (down && !s.keys[key]) s.pressed[key] = 1;
+            s.keys[key] = down ? 1 : 0;
+        };
+        const keyboard = e => {
+            const code = e.code;
+            const key = code.startsWith('Key') ? code.charCodeAt(3) :
+                        code.startsWith('Digit') ? code.charCodeAt(5) :
+                        code === 'Space' ? 32 : code === 'Enter' ? 13 : 0;
+            if (!key || (e.type === 'keydown' && (e.altKey || e.ctrlKey || e.metaKey || e.repeat))) return;
+            s.touch = false;
+            button(key, e.type === 'keydown');
+            if (key === 32 && s.capture) e.preventDefault();
+        };
+        window.addEventListener('keydown', keyboard);
+        window.addEventListener('keyup', keyboard);
+        window.addEventListener('pointerdown', e => {
+            s.touch = e.pointerType === 'touch';
+            if (s.touch) blur();
+        }, true);
+        const position = e => { s.x = e.clientX; s.y = e.clientY; };
+        canvas.addEventListener('mousedown', e => {
+            if (!e.isTrusted || s.touch || document.hidden || !document.hasFocus() ||
+                (e.button !== 0 && e.button !== 2)) return;
+            e.preventDefault();
+            canvas.focus({preventScroll: true});
+            if (s.capture && !locked())
+            {
+                // consume the activation click without firing
+                if (!s.pending && canvas.requestPointerLock)
+                {
+                    s.pending = true;
+                    const request = canvas.requestPointerLock();
+                    if (request) request.catch(() => { s.pending = false; });
+                }
+                return;
+            }
+            if (!locked()) position(e);
+            if (locked() === s.capture) button(e.button === 0 ? 1 : 2, true);
+        });
+        window.addEventListener('mouseup', e => {
+            if (e.button === 0 || e.button === 2) button(e.button === 0 ? 1 : 2, false);
+        });
+        canvas.addEventListener('mousemove', e => {
+            if (!locked()) position(e);
+            else if (s.capture)
+            {
+                s.dx += e.movementX;
+                s.dy += e.movementY;
+            }
+        });
+        canvas.addEventListener('mouseleave', () => { if (!locked()) s.x = s.y = -1; });
+        canvas.addEventListener('contextmenu', e => e.preventDefault());
+        canvas.addEventListener('wheel', e => {
+            if (!s.capture || !locked() || e.ctrlKey) return;
+            e.preventDefault();
+            s.wheel -= Math.sign(e.deltaY);
+        }, {passive: false});
+    }
+    s.change(!!capture);
+});
+
+EM_JS(sint32, web_desktop_read, (sint32 *motion, uint8 *keys), {
+    const s = Module.xportDesktop;
+    if (!s || s.touch) return 0;
+    const i = motion >> 2;
+    HEAP32[i] = s.dx;
+    HEAP32[i + 1] = s.dy;
+    if (s.capture) HEAP32.fill(0, i + 2, i + 6);
+    else
+    {
+        const rect = Module.canvas.getBoundingClientRect();
+        HEAP32[i + 2] = Math.floor(s.x - rect.left);
+        HEAP32[i + 3] = Math.floor(s.y - rect.top);
+        HEAP32[i + 4] = Math.round(rect.width);
+        HEAP32[i + 5] = Math.round(rect.height);
+    }
+    HEAP32[i + 6] = s.wheel;
+    for (let k = 0; k < 256; ++k) HEAPU8[keys + k] = s.keys[k] | s.pressed[k];
+    s.pressed.fill(0);
+    s.dx = s.dy = s.wheel = 0;
+    return 1;
+});
+
+EM_JS(void, web_mouse_pending, (sint32 *dx, sint32 *dy, sint32 *aim), {
+    const s = Module.xportDesktop;
+    const active = s && s.capture && document.pointerLockElement === Module.canvas;
+    HEAP32[dx >> 2] = active ? s.dx : 0;
+    HEAP32[dy >> 2] = active ? s.dy : 0;
+    HEAP32[aim >> 2] = active ? s.keys[2] : 0;
+});
+// clang-format on
+
+void xport_pointer_mode(sint32 capture)
+{
+    web_pointer_mode(capture && !platform_pad_override);
+}
+
+void xport_mouse_pending(sint32 *dx, sint32 *dy, sint32 *aim)
+{
+    web_mouse_pending(dx, dy, aim);
+}
+
+sint32 xport_desktop_input(XportDesktopInput *out)
+{
+    if (platform_pad_override || !web_desktop_read(&out->dx, out->keys))
+        return 0;
+    for (uint32 i = 0; i < 2; ++i)
+    {
+        uint8 axes[6];
+        out->buttons[i] = xport_gamepad_buttons(i, axes, 0);
+        memcpy(out->axes[i], axes, 4);
+    }
+    return 1;
+}
+
 static uint32 key_to_pad(sint32 controller, const char *code)
 {
     if (controller == 1)

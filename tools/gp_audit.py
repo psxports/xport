@@ -211,9 +211,10 @@ def selected_rows(rows, images=None, addresses=None):
     return selected
 
 
-def complete_binding_rows(root, config, images=None, addresses=None):
+def complete_binding_rows(root, config, images=None, addresses=None, *, retired_translations=None):
     from contextlib import closing
-    from project_context import connect, source_body, translation_state
+    from project_context import (connect, decompilation_exclusions, reference,
+                                 source_body, translation_state)
     database = root/config['paths']['analysis_database']
     rows = []
     cache = {}
@@ -222,11 +223,29 @@ def complete_binding_rows(root, config, images=None, addresses=None):
         raise ValueError('Complete translation database is unavailable')
     with closing(saved), closing(sqlite3.connect(database.as_uri()+'?mode=ro', uri=True)) as originals:
         originals.row_factory = sqlite3.Row
+        retired = {}
+        exclusions = config.get('analysis', {}).get('decompilation_exclusions')
+        if exclusions:
+            validated = decompilation_exclusions(root, config, originals)
+            document = json.loads(reference(root, exclusions).read_text(encoding='utf-8'))
+            retired = {(entry['image'], entry['address']): entry
+                       for entry in document.get('native_replacements', [])
+                       if entry.get('native_retirement') is not None
+                       and (entry['image'], entry['address']) in validated}
         bindings = saved.execute('SELECT * FROM translations ORDER BY image,address').fetchall()
         for binding in selected_rows(bindings, images, addresses):
+            replacement = retired.get((binding['image'], binding['address']))
+            if replacement is not None:
+                historical = {'original_sha256': 'sha256', 'source': 'source',
+                              'symbol': 'symbol', 'body_sha256': 'source_body_sha256'}
+                if any(binding[key] != replacement[field] for key, field in historical.items()):
+                    raise ValueError(f"Stale retired translation binding: {binding['image']}:{binding['address']:08X}")
+                if retired_translations is not None:
+                    retired_translations.append(dict(binding))
+                continue
             original = originals.execute('SELECT * FROM functions WHERE image=? AND address=?',
                                          (binding['image'], binding['address'])).fetchone()
-            if original is None or not translation_state(root, original, binding, cache)['decompiled']:
+            if original is None or not translation_state(root, original, binding, cache, config=config)['decompiled']:
                 raise ValueError(f"Stale complete translation binding: {binding['image']}:{binding['address']:08X}")
             body = source_body(root, binding['source'], binding['symbol'], cache,
                                image=binding['image'], address=binding['address'])
@@ -236,8 +255,10 @@ def complete_binding_rows(root, config, images=None, addresses=None):
 
 def audit(root, config, suspect_bases, complete_bindings=False, images=None, addresses=None):
     database = root/config['paths']['analysis_database']
+    retired_translations = []
     if complete_bindings:
-        rows = complete_binding_rows(root, config, images, addresses)
+        rows = complete_binding_rows(root, config, images, addresses,
+                                     retired_translations=retired_translations)
     else:
         with sqlite3.connect(database.as_uri()+'?mode=ro', uri=True) as db:
             rows = db.execute("""SELECT image,address,source_path,start_offset,end_offset
@@ -250,6 +271,8 @@ def audit(root, config, suspect_bases, complete_bindings=False, images=None, add
                              db.execute('SELECT image,address,listing FROM functions')}
                             if 'listing' in columns else {})
     profile_cache = {}
+    from function_entry_bindings import reviewed_entries
+    entry_bindings = reviewed_entries(root, config)
     source_cache = {}
     helper_cache = {}
     functions = []
@@ -267,6 +290,14 @@ def audit(root, config, suspect_bases, complete_bindings=False, images=None, add
         if not listing_path.is_file():
             continue
         listing = listing_path.read_text(encoding='utf-8', errors='replace')
+        entry = entry_bindings.get((image, address))
+        if entry and entry.get('kind') == 'code_prefix':
+            prefix = bytes.fromhex(entry['prefix_code'])
+            listing = f'{entry["native_entry"]:08X}  {prefix.hex(" ")} verified_prefix\n' + listing
+        if entry and entry.get('kind') == 'code_suffix':
+            suffix_address = address + entry['original_size']
+            suffix = bytes.fromhex(entry['suffix_code'])
+            listing += f'\n{suffix_address:08X}  {suffix.hex(" ")} verified_continuation\n'
         offsets = listing_gp_offsets(listing)
         if not offsets:
             continue
@@ -365,6 +396,7 @@ def audit(root, config, suspect_bases, complete_bindings=False, images=None, add
     inferred_ranked = sorted(inferred_bases.items(), key=lambda item: (-item[1]['matched_offsets'], item[0]))
     return {'schema': 1, 'source_scope': 'complete_bindings' if complete_bindings else 'derived_implementations',
             'selection': {'images': sorted(set(images or [])), 'addresses': sorted(set(addresses or []))},
+            'retired_translations': retired_translations,
             'suspect_bases': suspect_bases, 'totals': totals,
             'candidate_bases': [{'base': base, 'pair_count': count} for base, count in ranked],
             'inferred_bases': [{'base': base, **counts} for base, counts in inferred_ranked],

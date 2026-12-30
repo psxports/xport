@@ -49,6 +49,8 @@ RULES = {
     'bounded_copy_chain': 'copy_chains',
     'vector_components': 'vector_components',
     'guarded_result_fold': 'guard_results',
+    'integer_round_trip': 'integer_round_trips',
+    'local_abbreviation': 'local_abbreviations',
     'numeric_casts': 'numeric_casts',
     'contextual_integer_casts': 'contextual_integer_casts',
     'signed_half': 'signed_halves',
@@ -1769,7 +1771,7 @@ def main(argv=None):
                             layout = config.get('cleanup_layout', {})
                             enabled = config.get('cleanup_rules', list(RULES))
                             if (layout.get('vectors') and 'vector_named_components' in enabled or 'bounded_magnitude' in enabled or 'word_magnitude' in enabled
-                                    or 'signed_half' in enabled or 'narrow_sign_extension' in enabled or 'repeated_terminal_guard' in enabled or 'abort_to_xassert' in enabled or 'local_value_forwarding' in enabled or 'unsigned_literal_suffix' in enabled):
+                                    or 'local_abbreviation' in enabled or 'signed_half' in enabled or 'narrow_sign_extension' in enabled or 'repeated_terminal_guard' in enabled or 'abort_to_xassert' in enabled or 'local_value_forwarding' in enabled or 'unsigned_literal_suffix' in enabled):
                                 facts, _ = cached_macro_names(project, s, name, cmd, config, headers,
                                                               lambda: observe_headers(force=True), guard_facts=True)
                                 job_config = dict(config, cleanup_macro_names=facts['macros'], cleanup_guard_macros=facts)

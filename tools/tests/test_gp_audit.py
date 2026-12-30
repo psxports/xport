@@ -2,6 +2,7 @@ import unittest
 from contextlib import closing
 import sqlite3
 import tempfile
+from unittest.mock import patch
 from pathlib import Path
 from gp_audit import (audit, complete_binding_rows, constant_gp_expressions, literal_gp_expressions,
                       listing_gp_offsets, reachable_static_helpers, selected_rows, sole_wrapper_name,
@@ -172,6 +173,31 @@ class CompleteBindingAuditTests(unittest.TestCase):
         self.assertEqual(result['totals']['unresolved_operands'], 0)
         with sqlite3.connect(self.root/'status/analysis.sqlite') as db:
             self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='implementations'").fetchone())
+
+    def test_reviewed_prefix_contributes_gp_operand_before_non_gp_tail(self):
+        (self.root/'orig/images/GAME/functions/80010000.lst').write_text(
+            '80010000  e8 ff bd 27 addiu $sp,$sp,-24')
+        self.replace_bound_body('w_u32(0x80061CC4u,0);')
+        entry = {'kind': 'code_prefix', 'native_entry': 0x8000FFFC, 'prefix_code': 'c40c828f'}
+        with patch('function_entry_bindings.reviewed_entries', return_value={('GAME', 0x80010000): entry}):
+            with patch('gp_audit.complete_binding_rows', return_value=[('GAME', 0x80010000, 'src/batch_1.c',
+                        source_body(self.root, 'src/batch_1.c', 'sub_80010000')['start'],
+                        source_body(self.root, 'src/batch_1.c', 'sub_80010000')['end'])]):
+                result = audit(self.root, self.config, [], complete_bindings=True)
+        self.assertEqual(result['totals']['with_gp_memory'], 1)
+        self.assertEqual(result['totals']['operands'], 1)
+        self.assertEqual(result['totals']['unresolved_operands'], 0)
+        self.assertEqual(result['functions'][0]['operands'][0]['expected_address'], 0x80061CC4)
+
+    def test_reviewed_prefix_negative_operand_is_not_hidden_by_tail(self):
+        self.replace_bound_body('w_u32(0x80060FECu,0);w_u32(0x80061000u,0);')
+        entry = {'kind': 'code_prefix', 'native_entry': 0x8000FFFC, 'prefix_code': 'ecff828f'}
+        body = source_body(self.root, 'src/batch_1.c', 'sub_80010000')
+        with patch('function_entry_bindings.reviewed_entries', return_value={('GAME', 0x80010000): entry}):
+            with patch('gp_audit.complete_binding_rows', return_value=[('GAME', 0x80010000, 'src/batch_1.c', body['start'], body['end'])]):
+                result = audit(self.root, self.config, [], complete_bindings=True)
+        self.assertEqual(result['totals']['operands'], 2)
+        self.assertEqual(result['totals']['unresolved_operands'], 0)
 
     def replace_bound_body(self, statement, prefix=''):
         self.source.write_text(prefix+'\nvoid sub_80010000(void) {\n'

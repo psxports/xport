@@ -8880,16 +8880,15 @@ sint32 CdInit(void)
         if (value == 1)
             break;
     }
-    if (!value)
 #else
     xport_audio_lock();
     value = CdInit_locked();
     xport_audio_unlock();
 #endif
-        if (value)
-        {
-            cd_initialize_audio_device();
-        }
+    if (value)
+    {
+        cd_initialize_audio_device();
+    }
     return value;
 }
 

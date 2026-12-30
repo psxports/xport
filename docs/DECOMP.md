@@ -1,6 +1,6 @@
 # Decomp
 
-Agent command: `decomp`. Static helper: `X decomp [--image IMAGE] [--limit N] [--after CURSOR]`. The helper prints a queue, not C code, a goal or a completed task.
+Command: `decomp`. Helper: `X decomp [--image IMAGE] [--limit N] [--after CURSOR]`. It prints a queue, not C code, a goal or a completed task.
 
 ## Inputs and goal
 
@@ -12,7 +12,7 @@ Default scope: every known game function in every accepted image, in determinist
 
 Before the first new body verify code/data boundaries, original identities, GP and reviewed SDK classifications. Use indexed tools to build/reuse exact-body and operand-template families within/across images; preserve every occurrence and substitution. Classify pointer/address/offset differences; they alone do not establish different algorithms. Mnemonic similarity finds candidates, not equivalence.
 
-Before each translation inspect exact/family C and evidence. Reuse unchanged reviewed logic only after proving substitutions and each member's ABI, data/layout, aliasing, residency and dispatch. Keep unresolved variants separate; add no generic wrappers solely for duplicates. Work-unit reduction neither transfers SDK/body acceptance nor replaces original-function accounting.
+Use [exact-set audit reuse](DECOMP_REFERENCE.md#exact-set-audit-reuse): audit one representative and verify other members' bytes, ABI, substitutions and bindings. Mnemonic-only candidates need separate review. No duplicate-only generic wrappers, transferred SDK acceptance or reduced original-occurrence accounting.
 
 ## Translation
 
@@ -25,9 +25,9 @@ Decompiled code is supported only on little-endian target systems.
 Name every recovered original function `sub_[address]` at its original virtual address, e.g. `sub_8001002C`. Keep one implementation per original address regardless of earlier semantic C names. Host-only helpers use normal language-specific names.
 
 1. Honor the recorded language/standard and [naming contract](DECOMP_REFERENCE.md#target-language-and-naming). Establish one signature registry, semantic arguments and guest-address versus host-pointer domains
-2. Read complete MIPS and complete available pseudocode. Original MIPS is authority. Use pseudocode as structural baseline only when complete; record its actual completeness instead of inventing missing output
+2. Read complete MIPS and complete available pseudocode for each independent body or exact-set representative; apply the linked member checks for proven equivalents. Original MIPS is authority; record actual baseline completeness and audit reuse
 3. Derive widths/signedness from operations and relevant producers/consumers. Split unrelated register lifetimes; fix declarations/signatures instead of casting each use. Remove redundant casts before final audit; retain required intermediate extension/narrowing, wrapping, signed comparisons/shifts. Use established ranges, never one trace; see [numeric contracts](DECOMP_REFERENCE.md#semantic-types-and-integer-conversions)
-4. Translate the whole function, including all blocks, delay slots, calls, carrier effects and error paths. No representative paths, approximations, successful stubs or deferred reachable logic. Audit the final body against the complete MIPS and relevant state-carrying helpers
+4. Translate the whole function, including all blocks, delay slots, calls, carrier effects and error paths. No representative paths, approximations, successful stubs or deferred reachable logic. Audit the final body directly or through proven exact-set reuse
 5. Save complete functions immediately with image-qualified FUNCTION_MARKER and provenance; bind through project_context decompile after review. Pending callees stay declarations. A prototype, partial body or abort stub is not complete
 6. Continue the entire selected pass before integration. Keep one current scope/family record and only genuine expensive gaps in project context; no per-cast/per-edit diary
 
@@ -57,7 +57,7 @@ XASSERT is executable only under _DEBUG; other builds do not evaluate its argume
 
 ## Integration and completion
 
-Follow [BUILD_POLICY.md](BUILD_POLICY.md). After the full pass audit project-wide signatures, layouts, producer/consumer assumptions, dispatch, callbacks and ownership; close questions and review affected bodies before integration. This supplements per-function audits. Register all modules; reconcile SDK boundaries/dependencies. Run indexing, configured Debug checks and agreed scenarios; repair failures from original evidence, then perform applicable final builds. The final gate includes Web build/package, required MP4 preparation and checking startup, assets/input and save/movie integration. Never defer initial Web delivery to enhance. Explicit user exclusions apply. Inspect requested rendering/input/audio, not just linking.
+Follow [BUILD_POLICY.md](BUILD_POLICY.md). Reserve project-wide checks, including the complete-binding GP audit, for this final stage. After the full pass audit signatures, layouts, producer/consumer assumptions, dispatch, callbacks and ownership; close questions and review affected bodies before integration. This supplements direct or reused body audits. Register all modules; reconcile SDK boundaries/dependencies. Run indexing, configured Debug checks and agreed scenarios; repair failures from original evidence, then perform applicable final builds. The final gate includes Web build/package, required MP4 preparation and checking startup, assets/input and save/movie integration. Never defer initial Web delivery to enhance. Explicit user exclusions apply. Inspect requested rendering/input/audio, not just linking.
 
 Before completion [stage sources](CONTEXT.md#git-source-index); preserve runtime limitations and historical audits. Complete only when every selected function has a full implementation or reviewed authorized replacement, integration is resolved and all required final checks/user gates pass. Static completeness, builds and scenario execution are separate claims.
 

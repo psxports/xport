@@ -78,10 +78,19 @@ static void platform_text_character(uint32 character)
     }
 }
 
+static XportTextReceiver platform_text_receiver;
+
+void xport_text_receiver(XportTextReceiver receiver)
+{
+    platform_text_receiver = receiver;
+}
+
 static void platform_text_publish(void)
 {
     xport_text = platform_text_pending;
     xport_text.serial = ++platform_text_serial;
+    if (platform_text_active && platform_text_receiver && (platform_text_length || xport_text.erase[0] || xport_text.action))
+        platform_text_receiver(&xport_text);
     memset(&platform_text_pending, 0, sizeof(platform_text_pending));
     platform_text_length = 0;
 }

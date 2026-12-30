@@ -274,6 +274,7 @@ def refine_matches(matches, target, base, gp=None):
                 survivors.append(match)
         if len(survivors) == len(matches):
             verify_short_call_imports(survivors, target, base, known)
+            verify_source_bios_imports(survivors, target, base, known)
             return survivors, rejected
         matches = survivors
 
@@ -294,6 +295,39 @@ def anchor_reference(match, name, address):
     return dict(name=name, address=address, signature_id=obj['id'], sdk_id=obj.get('sdk_id'),
                 match_address=match['address'], bytes=match['bytes'],
                 actual_sha256=match['actual_sha256'], fixed_bytes=obj['fixed_bytes'])
+
+
+def verify_source_bios_imports(matches, target, base, known):
+    """verify only direct imports through exact same-source BIOS stub evidence"""
+    roots = collections.defaultdict(dict)
+    for match in matches:
+        obj, sdk = match['object'], match['object'].get('sdk_id')
+        if (type(sdk) is not int or sdk <= 0 or not bios_stub(obj) or
+                not all(c['status'] in ('verified', 'inferred_data_binding') for c in match['checks'])):
+            continue
+        offset = match['address'] - base
+        if (offset < 0 or target[offset:offset + 16] != obj['text'] or
+                match['actual_sha256'] != sha(obj['text'])):
+            continue
+        for symbol in text_symbols(obj):
+            if symbol.get('visibility') == 'export' and symbol['offset'] == 0:
+                key = sdk, symbol['name']
+                roots[key].setdefault(match['address'],
+                                      anchor_reference(match, symbol['name'], match['address']))
+    # do not feed newly verified callers back into weak-leaf or data-anchor resolution
+    for match in matches:
+        obj, sdk = match['object'], match['object'].get('sdk_id')
+        if not obj['strong'] or type(sdk) is not int or sdk <= 0:
+            continue
+        for check in match['checks']:
+            if check['status'] != 'unresolved':
+                continue
+            name = direct_call_import(match, check, target, base)
+            choices = roots.get((sdk, name), {})
+            if name is None or known.get(name) or len(choices) != 1 or check['actual'] not in choices:
+                continue
+            check.update(expected=check['actual'], status='verified', anchor_evidence=dict(
+                kind='same_source_bios_stub', source_sdk_id=sdk, anchor=choices[check['actual']]))
 
 
 def verify_short_call_imports(matches, target, base, known):
@@ -419,6 +453,7 @@ def scan_loaded(objects, catalog_info, image, image_name=None, gp=None, raw_layo
                 rejected=rejected, symbols=symbols,
                 policy=dict(automatic_names='Unique strongest eligible name: >=64 fixed bytes, >=16-byte anchor, >=2.0 fixed-byte entropy or exact BIOS stub; no unresolved relocations',
                             short_call_imports='Positive direct JAL verification in strong callers only: same-source unique short leaf, only direct imports to baseline fully checked strong/BIOS anchors; no weak-body promotion, data anchors or recursive inference',
+                            source_bios_imports='Positive direct JAL verification in strong callers only: exact 16-byte BIOS stub, unique address for the imported export in the same SDK source; cross-source naming aliases remain ambiguous; no data anchors or recursive inference',
                             data_bindings='HI/LO destinations inferred and checked for consistency within each object',
                             functions='Original exported labels are symbols; only SDK procedure metadata supplies function extents',
                             coverage='Identity does not attest native ABI or implementation equivalence'))

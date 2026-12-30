@@ -60,6 +60,10 @@ The cache resides in the existing SPU owner and does not retain a file, controll
 - Convert AAC output to44100Hz stereo with a continuous sample timeline, neighboring packet samples and explicit priming/trailing trimming. Feed it through `spu_set_cd_pcm_source`; the existing SPU CD routing, volume, dry mix and reverb remain authoritative. Do not use a DOM video/audio overlay
 - Missing data stalls the movie media clock while ordinary event handling and SFX processing continue. Decode speed does not advance game time
 
+## Native custom frame decoding
+
+`xport_fmv_play_decoded` retains the configured fullscreen player and accepts an optional synchronous native frame transform. The callback receives the assembled source span and an output capacity in 32-bit words. It writes the MDEC command header and complete coefficient payload, returns zero on success and a nonzero error otherwise. It must honor both bounds and keep no borrowed buffers after return. Shared MDEC, XA, input, timing, display and cleanup remain owned by the player. A null callback uses the bounded standard VLC decoder. `xport_fmv_open_decoded` applies the same bounded transform to the native frame service until close; a rejected busy open preserves the current transform. Existing configured/presented/open entries pass null; Web and registered RGB backends retain their own decoding and do not call the transform.
+
 ## Project container backends
 
 - Keep game-specific containers and VLC tables in the consuming project. Register `XportFmvBackend` with `xport_fmv_set_backend(&backend, context)` before opening a source. The service copies callbacks; the context must remain valid until close. Registration returns zero while a source or synchronous player is active, or when required callbacks are missing. Pass `NULL` to restore the platform default

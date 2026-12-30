@@ -6927,6 +6927,22 @@ void _boot(void)
     abort();
 }
 
+static void bios_bind_interrupt_queues(uint32 descriptor)
+{
+    w_u32(0xA0000100u, descriptor);
+    w_u32(0xA0000104u, 32u);
+}
+
+sint32 psx_bios_init_interrupt_queues(void)
+{
+    uint32 descriptor = psx_bios_kernel_malloc(32u);
+    if (!descriptor || descriptor == ~0u)
+        return 0;
+    memset(psx_addr(descriptor, 32u), 0, 32u);
+    bios_bind_interrupt_queues(descriptor);
+    return 1;
+}
+
 sint32 SetConf(sint32 events, sint32 threads, uint32 stack_top)
 {
     uint32 descriptor, event_table, thread_slot, thread_table, index;
@@ -6945,8 +6961,7 @@ sint32 SetConf(sint32 events, sint32 threads, uint32 stack_top)
     memset(psx_addr(descriptor, 32u), 0, 32u);
     memset(psx_addr(event_table, 28u * (uint32)events), 0, 28u * (uint32)events);
     memset(psx_addr(thread_table, 192u * (uint32)threads), 0, 192u * (uint32)threads);
-    w_u32(0xA0000100u, descriptor);
-    w_u32(0xA0000104u, 32u);
+    bios_bind_interrupt_queues(descriptor);
     w_u32(0xA0000120u, event_table);
     w_u32(0xA0000124u, 28u * (uint32)events);
     psx_bios_bind_events(event_table, 28u * (uint32)events);
@@ -7788,29 +7803,40 @@ sint32 gs_get_clip_distance(void)
     return gs_clip_distance;
 }
 
-void GsLinkObject4(uint32 model, uint32 object, uint32 index)
+static void gs_write_group_size(uint8 *data, uint32 size, uint32 head, uint32 count)
 {
-    uint32 data = model + index * 28;
-    uint32 primitive, count, head, processed, group_count, previous, code;
-    w_u32(object + 8, data);
-    primitive = r_u32(data + 16);
-    count = r_u32(data + 20);
+    uint16 encoded = (uint16)count;
+    if (data)
+    {
+        if (head > size || size - head < 2)
+            abort();
+        memcpy(data + head, &encoded, 2);
+    }
+    else
+        w_u16(head, encoded);
+}
+
+static void gs_group_primitives(uint8 *data, uint32 size, uint32 primitive, uint32 count)
+{
+    uint32 head, processed, group_count, previous, code;
     head = primitive;
     group_count = 0;
     previous = 0;
     for (processed = 0; processed < count; ++processed)
     {
-        code = r_u8(primitive + 3);
+        if (data && (primitive > size || size - primitive < 4))
+            abort();
+        code = data ? data[primitive + 3] : r_u8(primitive + 3);
         if (previous != 0 && code != previous)
         {
-            w_u16(head, (uint16)group_count);
+            gs_write_group_size(data, size, head, group_count);
             group_count = 0;
             head = primitive;
         }
         switch (code & 0xFD)
         {
             case 0x20:
-                primitive += (r_u16(primitive + 2) & 4) != 0 ? 24 : 16;
+                primitive += ((data ? data[primitive + 2] : r_u16(primitive + 2)) & 4) != 0 ? 24 : 16;
                 break;
             case 0x21:
             case 0x29:
@@ -7829,7 +7855,7 @@ void GsLinkObject4(uint32 model, uint32 object, uint32 index)
                 primitive += 32;
                 break;
             case 0x30:
-                primitive += (r_u16(primitive + 2) & 4) != 0 ? 28 : 20;
+                primitive += ((data ? data[primitive + 2] : r_u16(primitive + 2)) & 4) != 0 ? 28 : 20;
                 break;
             case 0x25:
             case 0x34:
@@ -7844,15 +7870,49 @@ void GsLinkObject4(uint32 model, uint32 object, uint32 index)
                 primitive += 44;
                 break;
             default:
+                if (data)
+                    abort();
 #ifndef NDEBUG
                 printf("GPU_CODE %02xH not assigned\n", code);
 #endif
                 break;
         }
+        if (data && primitive > size)
+            abort();
         ++group_count;
         previous = code;
     }
-    w_u16(head, (uint16)group_count);
+    gs_write_group_size(data, size, head, group_count);
+}
+
+void GsLinkObject4(uint32 model, uint32 object, uint32 index)
+{
+    uint32 data = model + index * 28;
+    uint32 primitive, count;
+    w_u32(object + 8, data);
+    primitive = r_u32(data + 16);
+    count = r_u32(data + 20);
+    gs_group_primitives(NULL, 0, primitive, count);
+}
+
+void GsLinkObject4Native(GsNativeModel *model, uint8 *base, uint32 size, uint32 index)
+{
+    uint32 fields[7];
+    if (index >= size / sizeof(fields))
+        abort();
+    memcpy(fields, base + index * sizeof(fields), sizeof(fields));
+    if (fields[0] > size || fields[1] > (size - fields[0]) / 8 || fields[2] > size || fields[3] > (size - fields[2]) / 8 || fields[4] > size)
+        abort();
+    model->base = base;
+    model->size = size;
+    model->vertices = base + fields[0];
+    model->vertex_count = fields[1];
+    model->normals = base + fields[2];
+    model->normal_count = fields[3];
+    model->primitives = base + fields[4];
+    model->primitive_count = fields[5];
+    model->primitive_bytes = size - fields[4];
+    gs_group_primitives(base, size, fields[4], fields[5]);
 }
 
 void GsMapModelingData(uint32 model)
@@ -7904,6 +7964,63 @@ static uint32 *gs_tmd_work_buffer(uint32 *work, uint32 words)
     return work;
 }
 
+// native sorts borrow a file and an OT for the duration of synchronous primitive dispatch
+static const GsNativeModel *gs_sort_model;
+static const GsNativeOT *gs_sort_ot;
+
+static const uint8 *gs_tmd_field(uint32 offset, uint32 size)
+{
+    if (offset > gs_sort_model->size || size > gs_sort_model->size - offset)
+        abort();
+    return gs_sort_model->base + offset;
+}
+
+static uint32 gs_tmd_word(uint32 offset)
+{
+    uint32 value;
+    if (!gs_sort_model)
+        return r_u32(offset);
+    memcpy(&value, gs_tmd_field(offset, 4), 4);
+    return value;
+}
+
+static uint16 gs_tmd_half(uint32 offset)
+{
+    uint16 value;
+    if (!gs_sort_model)
+        return r_u16(offset);
+    memcpy(&value, gs_tmd_field(offset, 2), 2);
+    return value;
+}
+
+static uint8 gs_tmd_byte(uint32 offset)
+{
+    return gs_sort_model ? *gs_tmd_field(offset, 1) : r_u8(offset);
+}
+
+static uint32 *gs_tmd_slot(uint32 offset)
+{
+    if (!gs_sort_ot)
+        return (uint32 *)psx_addr(offset, 4);
+    if ((offset & 3) || offset / 4 >= gs_sort_ot->count)
+        abort();
+    return gs_sort_ot->org + offset / 4;
+}
+
+static void gs_tmd_copy_vector(uint32 destination, uint32 offset)
+{
+    uint32 first = gs_tmd_word(offset);
+    uint32 second = gs_tmd_word(offset + 4);
+    w_u32(destination, first);
+    w_u32(destination + 4, second);
+}
+
+static void gs_tmd_project_vector(uint32 offset, uint32 vertex)
+{
+    xport_gte_write_data(vertex * 2, gs_tmd_word(offset));
+    xport_gte_write_data(vertex * 2 + 1, gs_tmd_word(offset + 4));
+}
+
 static void gs_tmd_load_vector(uint32 address, uint32 vertex)
 {
     xport_gte_write_data(vertex * 2, r_u32(address));
@@ -7912,40 +8029,42 @@ static void gs_tmd_load_vector(uint32 address, uint32 vertex)
 
 static uint32 *gs_tmd_fast_f3(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 lighting)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices0, indices1, normal, next0, next1, slot, depth, color;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     if (lighting == 0)
     {
-        indices1 = r_u32(primitive + 12);
-        indices0 = (uint32)r_u16(primitive + 10) << 16;
+        indices1 = gs_tmd_word(primitive + 12);
+        indices0 = (uint32)gs_tmd_half(primitive + 10) << 16;
     }
     else
     {
-        indices0 = r_u32(primitive + 8);
-        indices1 = r_u32(primitive + 12);
+        indices0 = gs_tmd_word(primitive + 8);
+        indices1 = gs_tmd_word(primitive + 12);
     }
     do
     {
-        gs_tmd_load_vector(vertices + (indices0 >> 16) * 8, 0);
-        gs_tmd_load_vector(vertices + (indices1 & 0xFFFF) * 8, 1);
-        gs_tmd_load_vector(vertices + (indices1 >> 16) * 8, 2);
+        gs_tmd_project_vector(vertices + (indices0 >> 16) * 8, 0);
+        gs_tmd_project_vector(vertices + (indices1 & 0xFFFF) * 8, 1);
+        gs_tmd_project_vector(vertices + (indices1 >> 16) * 8, 2);
         xport_gte_execute(0x280030);
         normal = normals + (indices0 & 0xFFFF) * 8;
-        color = r_u32(primitive + 4) | (gs_sort_attributes.bit30 << 25);
+        color = gs_tmd_word(primitive + 4) | (gs_sort_attributes.bit30 << 25);
         xport_gte_write_data(lighting == 0 ? 22 : 6, color);
         primitive += 16;
-        if (lighting == 0)
+        if (gs_sort_model && count == 1)
+            next0 = next1 = 0;
+        else if (lighting == 0)
         {
-            next1 = r_u32(primitive + 12);
-            next0 = (uint32)r_u16(primitive + 10) << 16;
+            next1 = gs_tmd_word(primitive + 12);
+            next0 = (uint32)gs_tmd_half(primitive + 10) << 16;
         }
         else
         {
-            next0 = r_u32(primitive + 8);
-            next1 = r_u32(primitive + 12);
+            next0 = gs_tmd_word(primitive + 8);
+            next1 = gs_tmd_word(primitive + 12);
         }
         if ((sint32)xport_gte_read_flag() >= 0)
         {
@@ -7954,14 +8073,14 @@ static uint32 *gs_tmd_fast_f3(uint32 primitive, uint32 vertices, uint32 normals,
             {
                 xport_gte_execute(0x158002D);
                 if (lighting != 0)
-                    gs_tmd_load_vector(normal, 0);
+                    gs_tmd_project_vector(normal, 0);
                 depth = xport_gte_read_data(7);
                 if (lighting != 0)
                     xport_gte_execute(lighting == 1 ? 0x108041B : 0xE80413);
                 slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                 work = gs_tmd_work_buffer(work, 5);
                 (*(work) = 0x04000000);
-                AddPrim(psx_addr(slot, 4), work);
+                AddPrim(gs_tmd_slot(slot), work);
                 if (lighting == 0)
                     (*(work + 1) = xport_gte_read_data(22));
                 (*(work + 2) = xport_gte_read_data(12));
@@ -7995,33 +8114,38 @@ uint32 *GsTMDfastF3NL(uint32 primitive, uint32 vertices, uint32 normals, uint32 
 
 static uint32 *gs_tmd_fast_g3(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 lighting)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices[3], index, depth, slot, color, prefetched = 0;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     if (lighting == 0)
     {
         for (index = 0; index < 3; ++index)
-            indices[index] = (uint32)r_u16(primitive + 10 + index * 4) << 16;
+            indices[index] = (uint32)gs_tmd_half(primitive + 10 + index * 4) << 16;
         prefetched = 1;
     }
     do
     {
         if (!prefetched)
             for (index = 0; index < 3; ++index)
-                indices[index] = r_u32(primitive + 8 + index * 4);
+                indices[index] = gs_tmd_word(primitive + 8 + index * 4);
         prefetched = 0;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(vertices + (indices[index] >> 16) * 8, index);
+            gs_tmd_project_vector(vertices + (indices[index] >> 16) * 8, index);
         xport_gte_execute(0x280030);
         if (lighting == 0)
         {
-            color = r_u32(primitive + 4) | (gs_sort_attributes.bit30 << 25);
+            color = gs_tmd_word(primitive + 4) | (gs_sort_attributes.bit30 << 25);
             xport_gte_write_data(20, color);
             primitive += 20;
-            for (index = 0; index < 3; ++index)
-                indices[index] = (uint32)r_u16(primitive + 10 + index * 4) << 16;
+            if (!gs_sort_model || count > 1)
+            {
+                for (index = 0; index < 3; ++index)
+                {
+                    indices[index] = (uint32)gs_tmd_half(primitive + 10 + index * 4) << 16;
+                }
+            }
             prefetched = 1;
         }
         if ((sint32)xport_gte_read_flag() >= 0)
@@ -8029,7 +8153,7 @@ static uint32 *gs_tmd_fast_g3(uint32 primitive, uint32 vertices, uint32 normals,
             xport_gte_execute(0x1400006);
             if (lighting != 0)
             {
-                color = r_u32(primitive + 4) | (gs_sort_attributes.bit30 << 25);
+                color = gs_tmd_word(primitive + 4) | (gs_sort_attributes.bit30 << 25);
                 xport_gte_write_data(6, color);
             }
             if ((sint32)xport_gte_read_data(24) > 0)
@@ -8037,19 +8161,24 @@ static uint32 *gs_tmd_fast_g3(uint32 primitive, uint32 vertices, uint32 normals,
                 xport_gte_execute(0x158002D);
                 if (lighting != 0)
                     for (index = 0; index < 3; ++index)
-                        gs_tmd_load_vector(normals + (indices[index] & 0xFFFF) * 8, index);
+                        gs_tmd_project_vector(normals + (indices[index] & 0xFFFF) * 8, index);
                 depth = xport_gte_read_data(7);
                 if (lighting != 0)
                     xport_gte_execute(lighting == 1 ? 0x118043F : 0xF80416);
                 slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                 work = gs_tmd_work_buffer(work, 7);
                 (*(work) = 0x06000000);
-                AddPrim(psx_addr(slot, 4), work);
+                AddPrim(gs_tmd_slot(slot), work);
                 if (lighting != 0)
                 {
                     primitive += 20;
-                    for (index = 0; index < 3; ++index)
-                        indices[index] = r_u32(primitive + 8 + index * 4);
+                    if (!gs_sort_model || count > 1)
+                    {
+                        for (index = 0; index < 3; ++index)
+                        {
+                            indices[index] = gs_tmd_word(primitive + 8 + index * 4);
+                        }
+                    }
                     prefetched = 1;
                     for (index = 0; index < 3; ++index)
                         (*(work + 2 + index * 2) = xport_gte_read_data(12 + index));
@@ -8089,50 +8218,52 @@ uint32 *GsTMDfastG3NL(uint32 primitive, uint32 vertices, uint32 normals, uint32 
 
 static uint32 *gs_tmd_fast_f4(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 lighting)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices0, indices1, next0, next1, normal, fourth, color, depth, slot;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     if (lighting == 0)
     {
-        indices1 = r_u32(primitive + 12);
-        indices0 = (uint32)r_u16(primitive + 10) << 16;
+        indices1 = gs_tmd_word(primitive + 12);
+        indices0 = (uint32)gs_tmd_half(primitive + 10) << 16;
     }
     else
     {
-        indices0 = r_u32(primitive + 8);
-        indices1 = r_u32(primitive + 12);
+        indices0 = gs_tmd_word(primitive + 8);
+        indices1 = gs_tmd_word(primitive + 12);
     }
     do
     {
-        gs_tmd_load_vector(vertices + (indices0 >> 16) * 8, 0);
-        gs_tmd_load_vector(vertices + (indices1 & 0xFFFF) * 8, 1);
-        gs_tmd_load_vector(vertices + (indices1 >> 16) * 8, 2);
+        gs_tmd_project_vector(vertices + (indices0 >> 16) * 8, 0);
+        gs_tmd_project_vector(vertices + (indices1 & 0xFFFF) * 8, 1);
+        gs_tmd_project_vector(vertices + (indices1 >> 16) * 8, 2);
         xport_gte_execute(0x280030);
         normal = normals + (indices0 & 0xFFFF) * 8;
         if (lighting != 0)
-            fourth = r_u16(primitive + 16);
-        color = r_u32(primitive + 4) | (gs_sort_attributes.bit30 << 25);
+            fourth = gs_tmd_half(primitive + 16);
+        color = gs_tmd_word(primitive + 4) | (gs_sort_attributes.bit30 << 25);
         xport_gte_write_data(lighting == 0 ? 22 : 6, color);
         if (lighting == 0)
-            fourth = r_u16(primitive + 16);
+            fourth = gs_tmd_half(primitive + 16);
         fourth = vertices + fourth * 8;
         primitive += 20;
-        if (lighting == 0)
+        if (gs_sort_model && count == 1)
+            next0 = next1 = 0;
+        else if (lighting == 0)
         {
-            next1 = r_u32(primitive + 12);
-            next0 = (uint32)r_u16(primitive + 10) << 16;
+            next1 = gs_tmd_word(primitive + 12);
+            next0 = (uint32)gs_tmd_half(primitive + 10) << 16;
         }
         else
         {
-            next0 = r_u32(primitive + 8);
-            next1 = r_u32(primitive + 12);
+            next0 = gs_tmd_word(primitive + 8);
+            next1 = gs_tmd_word(primitive + 12);
         }
         if ((sint32)xport_gte_read_flag() >= 0)
         {
             xport_gte_execute(0x1400006);
-            gs_tmd_load_vector(fourth, 0);
+            gs_tmd_project_vector(fourth, 0);
             if ((sint32)xport_gte_read_data(24) > 0)
             {
                 work = gs_tmd_work_buffer(work, 6);
@@ -8146,7 +8277,7 @@ static uint32 *gs_tmd_fast_f4(uint32 primitive, uint32 vertices, uint32 normals,
                 {
                     xport_gte_execute(0x168002E);
                     if (lighting != 0)
-                        gs_tmd_load_vector(normal, 0);
+                        gs_tmd_project_vector(normal, 0);
                     depth = xport_gte_read_data(7);
                     if (lighting != 0)
                         xport_gte_execute(lighting == 1 ? 0x108041B : 0xE80413);
@@ -8154,7 +8285,7 @@ static uint32 *gs_tmd_fast_f4(uint32 primitive, uint32 vertices, uint32 normals,
                         (*(work + 5) = xport_gte_read_data(14));
                     slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                     (*(work) = 0x05000000);
-                    AddPrim(psx_addr(slot, 4), work);
+                    AddPrim(gs_tmd_slot(slot), work);
                     if (lighting != 0)
                     {
                         (*(work + 5) = xport_gte_read_data(14));
@@ -8187,34 +8318,34 @@ uint32 *GsTMDfastF4NL(uint32 primitive, uint32 vertices, uint32 normals, uint32 
 
 static uint32 *gs_tmd_fast_tf3(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 lighting)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices0, indices1, next0, next1, normal, color, uv0, uv1, uv2, depth, slot;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     if (lighting == 0)
     {
-        indices1 = r_u32(primitive + 20);
-        indices0 = (uint32)r_u16(primitive + 18) << 16;
+        indices1 = gs_tmd_word(primitive + 20);
+        indices0 = (uint32)gs_tmd_half(primitive + 18) << 16;
     }
     else
     {
-        indices0 = r_u32(primitive + 16);
-        indices1 = r_u32(primitive + 20);
+        indices0 = gs_tmd_word(primitive + 16);
+        indices1 = gs_tmd_word(primitive + 20);
     }
     do
     {
-        gs_tmd_load_vector(vertices + (indices0 >> 16) * 8, 0);
-        gs_tmd_load_vector(vertices + (indices1 & 0xFFFF) * 8, 1);
-        gs_tmd_load_vector(vertices + (indices1 >> 16) * 8, 2);
+        gs_tmd_project_vector(vertices + (indices0 >> 16) * 8, 0);
+        gs_tmd_project_vector(vertices + (indices1 & 0xFFFF) * 8, 1);
+        gs_tmd_project_vector(vertices + (indices1 >> 16) * 8, 2);
         xport_gte_execute(0x280030);
         normal = normals + (indices0 & 0xFFFF) * 8;
-        color = 0x00808080 | (((uint32)(sint32)r_s8(primitive + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
+        color = 0x00808080 | (((uint32)(sint32)(sint8)gs_tmd_byte(primitive + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
         if (lighting != 0)
             xport_gte_write_data(6, color);
-        uv0 = r_u32(primitive + 4);
-        uv1 = r_u32(primitive + 8);
-        uv2 = r_u32(primitive + 12);
+        uv0 = gs_tmd_word(primitive + 4);
+        uv1 = gs_tmd_word(primitive + 8);
+        uv2 = gs_tmd_word(primitive + 12);
         work = gs_tmd_work_buffer(work, 8);
         (*(work + 3) = uv0);
         (*(work + 5) = uv1);
@@ -8222,15 +8353,17 @@ static uint32 *gs_tmd_fast_tf3(uint32 primitive, uint32 vertices, uint32 normals
         if (lighting == 0)
             (*(work + 1) = color);
         primitive += 24;
-        if (lighting == 0)
+        if (gs_sort_model && count == 1)
+            next0 = next1 = 0;
+        else if (lighting == 0)
         {
-            next1 = r_u32(primitive + 20);
-            next0 = (uint32)r_u16(primitive + 18) << 16;
+            next1 = gs_tmd_word(primitive + 20);
+            next0 = (uint32)gs_tmd_half(primitive + 18) << 16;
         }
         else
         {
-            next0 = r_u32(primitive + 16);
-            next1 = r_u32(primitive + 20);
+            next0 = gs_tmd_word(primitive + 16);
+            next1 = gs_tmd_word(primitive + 20);
         }
         if ((sint32)xport_gte_read_flag() >= 0)
         {
@@ -8239,13 +8372,13 @@ static uint32 *gs_tmd_fast_tf3(uint32 primitive, uint32 vertices, uint32 normals
             {
                 xport_gte_execute(0x158002D);
                 if (lighting != 0)
-                    gs_tmd_load_vector(normal, 0);
+                    gs_tmd_project_vector(normal, 0);
                 depth = xport_gte_read_data(7);
                 if (lighting != 0)
                     xport_gte_execute(lighting == 1 ? 0x108041B : 0xE80413);
                 slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                 (*(work) = 0x07000000);
-                AddPrim(psx_addr(slot, 4), work);
+                AddPrim(gs_tmd_slot(slot), work);
                 (*(work + 2) = xport_gte_read_data(12));
                 (*(work + 4) = xport_gte_read_data(13));
                 (*(work + 6) = xport_gte_read_data(14));
@@ -8277,46 +8410,51 @@ uint32 *GsTMDfastTF3NL(uint32 primitive, uint32 vertices, uint32 normals, uint32
 
 static uint32 *gs_tmd_fast_g4(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 lighting)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices[3], fourth, fourth_normal, index, depth, slot, color, prefetched = 0;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     if (lighting == 0)
     {
         for (index = 0; index < 3; ++index)
-            indices[index] = (uint32)r_u16(primitive + 10 + index * 4) << 16;
+            indices[index] = (uint32)gs_tmd_half(primitive + 10 + index * 4) << 16;
         prefetched = 1;
     }
     do
     {
         if (!prefetched)
             for (index = 0; index < 3; ++index)
-                indices[index] = r_u32(primitive + 8 + index * 4);
+                indices[index] = gs_tmd_word(primitive + 8 + index * 4);
         prefetched = 0;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(vertices + (indices[index] >> 16) * 8, index);
+            gs_tmd_project_vector(vertices + (indices[index] >> 16) * 8, index);
         xport_gte_execute(0x280030);
         if (lighting == 0)
         {
-            color = r_u32(primitive + 4) | (gs_sort_attributes.bit30 << 25);
+            color = gs_tmd_word(primitive + 4) | (gs_sort_attributes.bit30 << 25);
             xport_gte_write_data(20, color);
-            fourth = vertices + (uint32)r_u16(primitive + 22) * 8;
+            fourth = vertices + (uint32)gs_tmd_half(primitive + 22) * 8;
             primitive += 24;
-            for (index = 0; index < 3; ++index)
-                indices[index] = (uint32)r_u16(primitive + 10 + index * 4) << 16;
+            if (!gs_sort_model || count > 1)
+            {
+                for (index = 0; index < 3; ++index)
+                {
+                    indices[index] = (uint32)gs_tmd_half(primitive + 10 + index * 4) << 16;
+                }
+            }
             prefetched = 1;
         }
         else
         {
-            fourth = r_u32(primitive + 20);
+            fourth = gs_tmd_word(primitive + 20);
             fourth_normal = normals + (fourth & 0xFFFF) * 8;
             fourth = vertices + (fourth >> 16) * 8;
         }
         if ((sint32)xport_gte_read_flag() >= 0)
         {
             xport_gte_execute(0x1400006);
-            gs_tmd_load_vector(fourth, 0);
+            gs_tmd_project_vector(fourth, 0);
             if ((sint32)xport_gte_read_data(24) > 0)
             {
                 work = gs_tmd_work_buffer(work, 9);
@@ -8325,32 +8463,37 @@ static uint32 *gs_tmd_fast_g4(uint32 primitive, uint32 vertices, uint32 normals,
                 xport_gte_execute(0x180001);
                 if (lighting != 0)
                 {
-                    color = r_u32(primitive + 4) | (gs_sort_attributes.bit30 << 25);
+                    color = gs_tmd_word(primitive + 4) | (gs_sort_attributes.bit30 << 25);
                     xport_gte_write_data(6, color);
-                    gs_tmd_load_vector(normals + (indices[1] & 0xFFFF) * 8, 1);
-                    gs_tmd_load_vector(normals + (indices[2] & 0xFFFF) * 8, 2);
+                    gs_tmd_project_vector(normals + (indices[1] & 0xFFFF) * 8, 1);
+                    gs_tmd_project_vector(normals + (indices[2] & 0xFFFF) * 8, 2);
                 }
                 if ((sint32)xport_gte_read_flag() >= 0)
                 {
                     xport_gte_execute(0x168002E);
                     if (lighting != 0)
-                        gs_tmd_load_vector(fourth_normal, 0);
+                        gs_tmd_project_vector(fourth_normal, 0);
                     depth = xport_gte_read_data(7);
                     if (lighting != 0)
                     {
                         xport_gte_execute(lighting == 1 ? 0x108041B : 0xE80413);
                         (*(work + 7) = xport_gte_read_data(22));
-                        gs_tmd_load_vector(normals + (indices[0] & 0xFFFF) * 8, 0);
+                        gs_tmd_project_vector(normals + (indices[0] & 0xFFFF) * 8, 0);
                         xport_gte_execute(lighting == 1 ? 0x118043F : 0xF80416);
                         primitive += 24;
                     }
                     slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                     (*(work) = 0x08000000);
-                    AddPrim(psx_addr(slot, 4), work);
+                    AddPrim(gs_tmd_slot(slot), work);
                     if (lighting != 0)
                     {
-                        for (index = 0; index < 3; ++index)
-                            indices[index] = r_u32(primitive + 8 + index * 4);
+                        if (!gs_sort_model || count > 1)
+                        {
+                            for (index = 0; index < 3; ++index)
+                            {
+                                indices[index] = gs_tmd_word(primitive + 8 + index * 4);
+                            }
+                        }
                         prefetched = 1;
                         (*(work + 8) = xport_gte_read_data(14));
                         for (index = 0; index < 3; ++index)
@@ -8389,50 +8532,52 @@ uint32 *GsTMDfastG4NL(uint32 primitive, uint32 vertices, uint32 normals, uint32 
 
 static uint32 *gs_tmd_fast_tf4(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 lighting)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices0, indices1, next0, next1, normal, fourth, color, current, uv0, uv1, depth, slot;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     if (lighting == 0)
     {
-        indices1 = r_u32(primitive + 24);
-        indices0 = (uint32)r_u16(primitive + 22) << 16;
+        indices1 = gs_tmd_word(primitive + 24);
+        indices0 = (uint32)gs_tmd_half(primitive + 22) << 16;
     }
     else
     {
-        indices0 = r_u32(primitive + 20);
-        indices1 = r_u32(primitive + 24);
+        indices0 = gs_tmd_word(primitive + 20);
+        indices1 = gs_tmd_word(primitive + 24);
     }
     do
     {
-        gs_tmd_load_vector(vertices + (indices0 >> 16) * 8, 0);
-        gs_tmd_load_vector(vertices + (indices1 & 0xFFFF) * 8, 1);
-        gs_tmd_load_vector(vertices + (indices1 >> 16) * 8, 2);
+        gs_tmd_project_vector(vertices + (indices0 >> 16) * 8, 0);
+        gs_tmd_project_vector(vertices + (indices1 & 0xFFFF) * 8, 1);
+        gs_tmd_project_vector(vertices + (indices1 >> 16) * 8, 2);
         xport_gte_execute(0x280030);
         if (lighting != 0)
         {
-            color = 0x00808080 | (((uint32)(sint32)r_s8(primitive + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
+            color = 0x00808080 | (((uint32)(sint32)(sint8)gs_tmd_byte(primitive + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
             xport_gte_write_data(6, color);
         }
         normal = normals + (indices0 & 0xFFFF) * 8;
-        fourth = vertices + (uint32)r_u16(primitive + 28) * 8;
+        fourth = vertices + (uint32)gs_tmd_half(primitive + 28) * 8;
         current = primitive;
         primitive += 32;
-        if (lighting == 0)
+        if (gs_sort_model && count == 1)
+            next0 = next1 = 0;
+        else if (lighting == 0)
         {
-            next1 = r_u32(primitive + 24);
-            next0 = (uint32)r_u16(primitive + 22) << 16;
+            next1 = gs_tmd_word(primitive + 24);
+            next0 = (uint32)gs_tmd_half(primitive + 22) << 16;
         }
         else
         {
-            next0 = r_u32(primitive + 20);
-            next1 = r_u32(primitive + 24);
+            next0 = gs_tmd_word(primitive + 20);
+            next1 = gs_tmd_word(primitive + 24);
         }
         if ((sint32)xport_gte_read_flag() >= 0)
         {
             xport_gte_execute(0x1400006);
-            gs_tmd_load_vector(fourth, 0);
+            gs_tmd_project_vector(fourth, 0);
             if ((sint32)xport_gte_read_data(24) > 0)
             {
                 work = gs_tmd_work_buffer(work, 10);
@@ -8440,24 +8585,24 @@ static uint32 *gs_tmd_fast_tf4(uint32 primitive, uint32 vertices, uint32 normals
                 (*(work + 4) = xport_gte_read_data(13));
                 (*(work + 6) = xport_gte_read_data(14));
                 xport_gte_execute(0x180001);
-                uv0 = r_u32(current + 4);
-                uv1 = r_u32(current + 8);
+                uv0 = gs_tmd_word(current + 4);
+                uv1 = gs_tmd_word(current + 8);
                 (*(work + 3) = uv0);
                 (*(work + 5) = uv1);
-                uv0 = r_u32(current + 12);
-                uv1 = r_u32(current + 16);
+                uv0 = gs_tmd_word(current + 12);
+                uv1 = gs_tmd_word(current + 16);
                 (*(work + 7) = uv0);
                 (*(work + 9) = uv1);
                 if (lighting == 0)
                 {
-                    color = 0x00808080 | (((uint32)(sint32)r_s8(current + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
+                    color = 0x00808080 | (((uint32)(sint32)(sint8)gs_tmd_byte(current + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
                     (*(work + 1) = color);
                 }
                 if ((sint32)xport_gte_read_flag() >= 0)
                 {
                     xport_gte_execute(0x168002E);
                     if (lighting != 0)
-                        gs_tmd_load_vector(normal, 0);
+                        gs_tmd_project_vector(normal, 0);
                     depth = xport_gte_read_data(7);
                     if (lighting != 0)
                         xport_gte_execute(lighting == 1 ? 0x108041B : 0xE80413);
@@ -8465,7 +8610,7 @@ static uint32 *gs_tmd_fast_tf4(uint32 primitive, uint32 vertices, uint32 normals
                         (*(work + 8) = xport_gte_read_data(14));
                     slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                     (*(work) = 0x09000000);
-                    AddPrim(psx_addr(slot, 4), work);
+                    AddPrim(gs_tmd_slot(slot), work);
                     if (lighting != 0)
                     {
                         (*(work + 8) = xport_gte_read_data(14));
@@ -8498,21 +8643,21 @@ uint32 *GsTMDfastTF4NL(uint32 primitive, uint32 vertices, uint32 normals, uint32
 
 static uint32 *gs_tmd_fast_tg3_lit(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 fog)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices[3], uv[3], index, color, depth, slot, prefetched = 0;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     do
     {
         if (!prefetched)
             for (index = 0; index < 3; ++index)
-                indices[index] = r_u32(primitive + 16 + index * 4);
+                indices[index] = gs_tmd_word(primitive + 16 + index * 4);
         prefetched = 0;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(vertices + (indices[index] >> 16) * 8, index);
+            gs_tmd_project_vector(vertices + (indices[index] >> 16) * 8, index);
         xport_gte_execute(0x280030);
-        color = 0x00808080 | (((uint32)(sint32)r_s8(primitive + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
+        color = 0x00808080 | (((uint32)(sint32)(sint8)gs_tmd_byte(primitive + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
         xport_gte_write_data(6, color);
         if ((sint32)xport_gte_read_flag() >= 0)
         {
@@ -8521,15 +8666,15 @@ static uint32 *gs_tmd_fast_tg3_lit(uint32 primitive, uint32 vertices, uint32 nor
             {
                 xport_gte_execute(0x158002D);
                 for (index = 0; index < 3; ++index)
-                    gs_tmd_load_vector(normals + (indices[index] & 0xFFFF) * 8, index);
+                    gs_tmd_project_vector(normals + (indices[index] & 0xFFFF) * 8, index);
                 depth = xport_gte_read_data(7);
                 xport_gte_execute(fog ? 0xF80416 : 0x118043F);
                 slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                 work = gs_tmd_work_buffer(work, 10);
                 (*(work) = 0x09000000);
-                AddPrim(psx_addr(slot, 4), work);
+                AddPrim(gs_tmd_slot(slot), work);
                 for (index = 0; index < 3; ++index)
-                    uv[index] = r_u32(primitive + 4 + index * 4);
+                    uv[index] = gs_tmd_word(primitive + 4 + index * 4);
                 for (index = 0; index < 3; ++index)
                     (*(work + 3 + index * 3) = uv[index]);
                 for (index = 0; index < 3; ++index)
@@ -8537,8 +8682,13 @@ static uint32 *gs_tmd_fast_tg3_lit(uint32 primitive, uint32 vertices, uint32 nor
                 for (index = 0; index < 3; ++index)
                     (*(work + 1 + index * 3) = xport_gte_read_data(20 + index));
                 primitive += 28;
-                for (index = 0; index < 3; ++index)
-                    indices[index] = r_u32(primitive + 16 + index * 4);
+                if (!gs_sort_model || count > 1)
+                {
+                    for (index = 0; index < 3; ++index)
+                    {
+                        indices[index] = gs_tmd_word(primitive + 16 + index * 4);
+                    }
+                }
                 prefetched = 1;
                 work += 10;
             }
@@ -8561,26 +8711,31 @@ uint32 *GsTMDfastTG3LFG(uint32 primitive, uint32 vertices, uint32 normals, uint3
 
 uint32 *GsTMDfastTG3NL(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices[3], index, color, depth, slot;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     for (index = 0; index < 3; ++index)
-        indices[index] = r_u16(primitive + 18 + index * 4);
+        indices[index] = gs_tmd_half(primitive + 18 + index * 4);
     do
     {
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(vertices + indices[index] * 8, index);
+            gs_tmd_project_vector(vertices + indices[index] * 8, index);
         xport_gte_execute(0x280030);
         for (index = 0; index < 3; ++index)
-            xport_gte_write_data(20 + index, r_u32(primitive + 4 + index * 4));
-        color = 0x25808080 | ((((uint32)(sint32)r_s8(primitive + 3) & 2) | (gs_sort_attributes.bit30 << 1)) << 24);
+            xport_gte_write_data(20 + index, gs_tmd_word(primitive + 4 + index * 4));
+        color = 0x25808080 | ((((uint32)(sint32)(sint8)gs_tmd_byte(primitive + 3) & 2) | (gs_sort_attributes.bit30 << 1)) << 24);
         work = gs_tmd_work_buffer(work, 8);
         (*(work + 1) = color);
         primitive += 28;
-        for (index = 0; index < 3; ++index)
-            indices[index] = r_u16(primitive + 18 + index * 4);
+        if (!gs_sort_model || count > 1)
+        {
+            for (index = 0; index < 3; ++index)
+            {
+                indices[index] = gs_tmd_half(primitive + 18 + index * 4);
+            }
+        }
         if ((sint32)xport_gte_read_flag() >= 0)
         {
             xport_gte_execute(0x1400006);
@@ -8594,7 +8749,7 @@ uint32 *GsTMDfastTG3NL(uint32 primitive, uint32 vertices, uint32 normals, uint32
                     (*(work + 2 + index * 2) = xport_gte_read_data(12 + index));
                 slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                 (*(work) = 0x07000000);
-                AddPrim(psx_addr(slot, 4), work);
+                AddPrim(gs_tmd_slot(slot), work);
                 work += 8;
             }
         }
@@ -8604,56 +8759,61 @@ uint32 *GsTMDfastTG3NL(uint32 primitive, uint32 vertices, uint32 normals, uint32
 
 static uint32 *gs_tmd_fast_tg4_lit(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 fog)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices[3], fourth, fourth_normal, uv[4], index, color, depth, slot, prefetched = 0;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     do
     {
         if (!prefetched)
             for (index = 0; index < 3; ++index)
-                indices[index] = r_u32(primitive + 20 + index * 4);
+                indices[index] = gs_tmd_word(primitive + 20 + index * 4);
         prefetched = 0;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(vertices + (indices[index] >> 16) * 8, index);
+            gs_tmd_project_vector(vertices + (indices[index] >> 16) * 8, index);
         xport_gte_execute(0x280030);
-        color = 0x00808080 | (((uint32)(sint32)r_s8(primitive + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
+        color = 0x00808080 | (((uint32)(sint32)(sint8)gs_tmd_byte(primitive + 3) | (gs_sort_attributes.bit30 << 1)) << 24);
         xport_gte_write_data(6, color);
-        fourth = r_u32(primitive + 32);
+        fourth = gs_tmd_word(primitive + 32);
         fourth_normal = normals + (fourth & 0xFFFF) * 8;
         fourth = vertices + (fourth >> 16) * 8;
         if ((sint32)xport_gte_read_flag() >= 0)
         {
             xport_gte_execute(0x1400006);
-            gs_tmd_load_vector(fourth, 0);
+            gs_tmd_project_vector(fourth, 0);
             if ((sint32)xport_gte_read_data(24) > 0)
             {
                 work = gs_tmd_work_buffer(work, 13);
                 for (index = 0; index < 3; ++index)
                     (*(work + 2 + index * 3) = xport_gte_read_data(12 + index));
                 xport_gte_execute(0x180001);
-                gs_tmd_load_vector(normals + (indices[1] & 0xFFFF) * 8, 1);
-                gs_tmd_load_vector(normals + (indices[2] & 0xFFFF) * 8, 2);
+                gs_tmd_project_vector(normals + (indices[1] & 0xFFFF) * 8, 1);
+                gs_tmd_project_vector(normals + (indices[2] & 0xFFFF) * 8, 2);
                 if ((sint32)xport_gte_read_flag() >= 0)
                 {
                     xport_gte_execute(0x168002E);
-                    gs_tmd_load_vector(fourth_normal, 0);
+                    gs_tmd_project_vector(fourth_normal, 0);
                     depth = xport_gte_read_data(7);
                     xport_gte_execute(fog ? 0xE80413 : 0x108041B);
                     for (index = 0; index < 4; ++index)
-                        uv[index] = r_u32(primitive + 4 + index * 4);
+                        uv[index] = gs_tmd_word(primitive + 4 + index * 4);
                     for (index = 0; index < 4; ++index)
                         (*(work + 3 + index * 3) = uv[index]);
                     (*(work + 10) = xport_gte_read_data(22));
-                    gs_tmd_load_vector(normals + (indices[0] & 0xFFFF) * 8, 0);
+                    gs_tmd_project_vector(normals + (indices[0] & 0xFFFF) * 8, 0);
                     xport_gte_execute(fog ? 0xF80416 : 0x118043F);
                     slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                     (*(work) = 0x0C000000);
-                    AddPrim(psx_addr(slot, 4), work);
+                    AddPrim(gs_tmd_slot(slot), work);
                     primitive += 36;
-                    for (index = 0; index < 3; ++index)
-                        indices[index] = r_u32(primitive + 20 + index * 4);
+                    if (!gs_sort_model || count > 1)
+                    {
+                        for (index = 0; index < 3; ++index)
+                        {
+                            indices[index] = gs_tmd_word(primitive + 20 + index * 4);
+                        }
+                    }
                     prefetched = 1;
                     (*(work + 11) = xport_gte_read_data(14));
                     for (index = 0; index < 3; ++index)
@@ -8680,27 +8840,32 @@ uint32 *GsTMDfastTG4LFG(uint32 primitive, uint32 vertices, uint32 normals, uint3
 
 uint32 *GsTMDfastTG4NL(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, indices[3], fourth, current, index, color, uv0, uv1, uv2, depth, slot;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     for (index = 0; index < 3; ++index)
-        indices[index] = r_u16(primitive + 22 + index * 4);
+        indices[index] = gs_tmd_half(primitive + 22 + index * 4);
     do
     {
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(vertices + indices[index] * 8, index);
+            gs_tmd_project_vector(vertices + indices[index] * 8, index);
         xport_gte_execute(0x280030);
-        fourth = vertices + (uint32)r_u16(primitive + 34) * 8;
+        fourth = vertices + (uint32)gs_tmd_half(primitive + 34) * 8;
         current = primitive;
         primitive += 36;
-        for (index = 0; index < 3; ++index)
-            indices[index] = r_u16(primitive + 22 + index * 4);
+        if (!gs_sort_model || count > 1)
+        {
+            for (index = 0; index < 3; ++index)
+            {
+                indices[index] = gs_tmd_half(primitive + 22 + index * 4);
+            }
+        }
         if ((sint32)xport_gte_read_flag() >= 0)
         {
             xport_gte_execute(0x1400006);
-            gs_tmd_load_vector(fourth, 0);
+            gs_tmd_project_vector(fourth, 0);
             if ((sint32)xport_gte_read_data(24) > 0)
             {
                 work = gs_tmd_work_buffer(work, 10);
@@ -8708,24 +8873,24 @@ uint32 *GsTMDfastTG4NL(uint32 primitive, uint32 vertices, uint32 normals, uint32
                 (*(work + 4) = xport_gte_read_data(13));
                 (*(work + 6) = xport_gte_read_data(14));
                 xport_gte_execute(0x180001);
-                color = 0x2D808080 | ((((uint32)(sint32)r_s8(current + 3) & 2) | (gs_sort_attributes.bit30 << 1)) << 24);
+                color = 0x2D808080 | ((((uint32)(sint32)(sint8)gs_tmd_byte(current + 3) & 2) | (gs_sort_attributes.bit30 << 1)) << 24);
                 (*(work + 1) = color);
-                uv0 = r_u32(current + 4);
-                uv1 = r_u32(current + 8);
+                uv0 = gs_tmd_word(current + 4);
+                uv1 = gs_tmd_word(current + 8);
                 if ((sint32)xport_gte_read_flag() >= 0)
                 {
                     xport_gte_execute(0x168002E);
-                    uv2 = r_u32(current + 12);
+                    uv2 = gs_tmd_word(current + 12);
                     (*(work + 3) = uv0);
                     (*(work + 5) = uv1);
                     (*(work + 7) = uv2);
-                    uv0 = r_u32(current + 16);
+                    uv0 = gs_tmd_word(current + 16);
                     depth = xport_gte_read_data(7);
                     (*(work + 9) = uv0);
                     (*(work + 8) = xport_gte_read_data(14));
                     slot = base + ((((depth - bias) >> (shift & 31)) & 0xFFFF) * 4);
                     (*(work) = 0x09000000);
-                    AddPrim(psx_addr(slot, 4), work);
+                    AddPrim(gs_tmd_slot(slot), work);
                     work += 10;
                 }
             }
@@ -8736,7 +8901,7 @@ uint32 *GsTMDfastTG4NL(uint32 primitive, uint32 vertices, uint32 normals, uint32
 
 static uint32 gs_tmd_unlit_texture_color(uint32 primitive, uint32 rgb)
 {
-    uint32 code = (uint32)(sint32)r_s8(primitive + 3) | (gs_sort_attributes.bit30 << 1);
+    uint32 code = (uint32)(sint32)(sint8)gs_tmd_byte(primitive + 3) | (gs_sort_attributes.bit30 << 1);
     return (rgb & 0xFFFFFF) | ((code & 0xFE) << 24);
 }
 
@@ -8751,54 +8916,54 @@ static uint32 *gs_tmd_fast_unlit_triangle(uint32 primitive, uint32 vertices, uin
 {
     static const uint32 index_offsets[4] = {8, 16, 20, 28};
     static const uint32 packet_words[4] = {5, 7, 8, 10};
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, offset, stride, packed, third, next_packed, next_third, color, uv[3], index, depth, step;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     offset = index_offsets[kind];
     stride = offset + 8;
-    packed = r_u32(primitive + offset);
-    third = r_u16(primitive + offset + 4);
+    packed = gs_tmd_word(primitive + offset);
+    third = gs_tmd_half(primitive + offset + 4);
     step = kind == 0 ? 1 : kind == 3 ? 3 : 2;
     do
     {
-        gs_tmd_load_vector(vertices + (packed & 0xFFFF) * 8, 0);
-        gs_tmd_load_vector(vertices + (packed >> 16) * 8, 1);
-        gs_tmd_load_vector(vertices + third * 8, 2);
+        gs_tmd_project_vector(vertices + (packed & 0xFFFF) * 8, 0);
+        gs_tmd_project_vector(vertices + (packed >> 16) * 8, 1);
+        gs_tmd_project_vector(vertices + third * 8, 2);
         xport_gte_execute(0x280030);
         if (kind <= 1)
         {
-            color = r_u32(primitive + 4) | (gs_sort_attributes.bit30 << 25);
+            color = gs_tmd_word(primitive + 4) | (gs_sort_attributes.bit30 << 25);
             xport_gte_write_data(kind == 0 ? 22 : 20, color);
         }
         else if (kind == 2)
         {
-            color = r_u32(primitive + 16);
+            color = gs_tmd_word(primitive + 16);
             xport_gte_write_data(22, gs_tmd_unlit_texture_color(primitive, color));
         }
         else
         {
-            color = (uint32)(sint32)r_s8(primitive + 3) | (gs_sort_attributes.bit30 << 1);
-            color = ((color & 0xFE) << 24) | (r_u32(primitive + 16) & 0xFFFFFF);
+            color = (uint32)(sint32)(sint8)gs_tmd_byte(primitive + 3) | (gs_sort_attributes.bit30 << 1);
+            color = ((color & 0xFE) << 24) | (gs_tmd_word(primitive + 16) & 0xFFFFFF);
             xport_gte_write_data(20, color);
         }
         if (kind == 1 || kind == 3)
         {
-            xport_gte_write_data(21, r_u32(primitive + (kind == 1 ? 8 : 20)));
-            xport_gte_write_data(22, r_u32(primitive + (kind == 1 ? 12 : 24)));
+            xport_gte_write_data(21, gs_tmd_word(primitive + (kind == 1 ? 8 : 20)));
+            xport_gte_write_data(22, gs_tmd_word(primitive + (kind == 1 ? 12 : 24)));
         }
         if (kind >= 2)
         {
             for (index = 0; index < 3; ++index)
-                uv[index] = r_u32(primitive + 4 + index * 4);
+                uv[index] = gs_tmd_word(primitive + 4 + index * 4);
             work = gs_tmd_work_buffer(work, packet_words[kind]);
             for (index = 0; index < 3; ++index)
                 (*(work + 3 + index * step) = uv[index]);
         }
         primitive += stride;
-        next_packed = r_u32(primitive + offset);
-        next_third = r_u16(primitive + offset + 4);
+        next_packed = gs_sort_model && count == 1 ? 0 : gs_tmd_word(primitive + offset);
+        next_third = gs_sort_model && count == 1 ? 0 : gs_tmd_half(primitive + offset + 4);
         if ((sint32)xport_gte_read_flag() >= 0)
         {
             xport_gte_execute(0x1400006);
@@ -8839,52 +9004,52 @@ static uint32 *gs_tmd_fast_unlit_quad(uint32 primitive, uint32 vertices, uint32 
 {
     static const uint32 index_offsets[4] = {8, 20, 24, 36};
     static const uint32 packet_words[4] = {6, 9, 10, 13};
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 bias, offset, stride, packed, third, next_packed, next_third, fourth, current, color, uv0, uv1, uv2, index, depth, step;
     if (count == 0)
         return work;
-    bias = r_u32(ordering_table + 8);
+    bias = gs_sort_ot ? gs_sort_ot->offset | (gs_sort_ot->point << 16) : r_u32(ordering_table + 8);
     offset = index_offsets[kind];
     stride = offset + 8;
-    packed = r_u32(primitive + offset);
-    third = r_u16(primitive + offset + 4);
+    packed = gs_tmd_word(primitive + offset);
+    third = gs_tmd_half(primitive + offset + 4);
     step = kind == 0 ? 1 : kind == 3 ? 3 : 2;
     do
     {
-        gs_tmd_load_vector(vertices + (packed & 0xFFFF) * 8, 0);
-        gs_tmd_load_vector(vertices + (packed >> 16) * 8, 1);
-        gs_tmd_load_vector(vertices + third * 8, 2);
+        gs_tmd_project_vector(vertices + (packed & 0xFFFF) * 8, 0);
+        gs_tmd_project_vector(vertices + (packed >> 16) * 8, 1);
+        gs_tmd_project_vector(vertices + third * 8, 2);
         xport_gte_execute(0x280030);
         if (kind == 0)
-            xport_gte_write_data(22, r_u32(primitive + 4) | (gs_sort_attributes.bit30 << 25));
+            xport_gte_write_data(22, gs_tmd_word(primitive + 4) | (gs_sort_attributes.bit30 << 25));
         else if (kind == 2)
         {
-            color = r_u32(primitive + 20);
-            fourth = r_u16(primitive + offset + 6);
+            color = gs_tmd_word(primitive + 20);
+            fourth = gs_tmd_half(primitive + offset + 6);
             color = gs_tmd_unlit_texture_color(primitive, color);
             work = gs_tmd_work_buffer(work, packet_words[kind]);
             (*(work + 1) = color);
         }
         else if (kind == 3)
         {
-            color = (uint32)(sint32)r_s8(primitive + 3) | (gs_sort_attributes.bit30 << 1);
-            color = ((color & 0xFE) << 24) | (r_u32(primitive + 20) & 0xFFFFFF);
+            color = (uint32)(sint32)(sint8)gs_tmd_byte(primitive + 3) | (gs_sort_attributes.bit30 << 1);
+            color = ((color & 0xFE) << 24) | (gs_tmd_word(primitive + 20) & 0xFFFFFF);
             xport_gte_write_data(20, color);
-            xport_gte_write_data(21, r_u32(primitive + 24));
-            xport_gte_write_data(22, r_u32(primitive + 28));
-            xport_gte_write_data(6, r_u32(primitive + 32));
+            xport_gte_write_data(21, gs_tmd_word(primitive + 24));
+            xport_gte_write_data(22, gs_tmd_word(primitive + 28));
+            xport_gte_write_data(6, gs_tmd_word(primitive + 32));
         }
         if (kind != 2)
-            fourth = r_u16(primitive + offset + 6);
+            fourth = gs_tmd_half(primitive + offset + 6);
         fourth = vertices + fourth * 8;
         current = primitive;
         primitive += stride;
-        next_packed = r_u32(primitive + offset);
-        next_third = r_u16(primitive + offset + 4);
+        next_packed = gs_sort_model && count == 1 ? 0 : gs_tmd_word(primitive + offset);
+        next_third = gs_sort_model && count == 1 ? 0 : gs_tmd_half(primitive + offset + 4);
         if ((sint32)xport_gte_read_flag() >= 0)
         {
             xport_gte_execute(0x1400006);
-            gs_tmd_load_vector(fourth, 0);
+            gs_tmd_project_vector(fourth, 0);
             if ((sint32)xport_gte_read_data(24) > 0)
             {
                 work = gs_tmd_work_buffer(work, packet_words[kind]);
@@ -8895,23 +9060,23 @@ static uint32 *gs_tmd_fast_unlit_quad(uint32 primitive, uint32 vertices, uint32 
                 xport_gte_execute(0x180001);
                 if (kind == 1)
                 {
-                    color = r_u32(current + 4) | (gs_sort_attributes.bit30 << 25);
-                    uv0 = r_u32(current + 8);
-                    uv1 = r_u32(current + 12);
+                    color = gs_tmd_word(current + 4) | (gs_sort_attributes.bit30 << 25);
+                    uv0 = gs_tmd_word(current + 8);
+                    uv1 = gs_tmd_word(current + 12);
                     (*(work + 1) = color);
                     (*(work + 3) = uv0);
                     (*(work + 5) = uv1);
                 }
                 else if (kind >= 2)
                 {
-                    uv0 = r_u32(current + 4);
-                    uv1 = r_u32(current + 8);
+                    uv0 = gs_tmd_word(current + 4);
+                    uv1 = gs_tmd_word(current + 8);
                     if (kind == 2)
                     {
                         (*(work + 3) = uv0);
                         (*(work + 5) = uv1);
-                        uv0 = r_u32(current + 12);
-                        uv1 = r_u32(current + 16);
+                        uv0 = gs_tmd_word(current + 12);
+                        uv1 = gs_tmd_word(current + 16);
                         (*(work + 7) = uv0);
                         (*(work + 9) = uv1);
                     }
@@ -8921,17 +9086,17 @@ static uint32 *gs_tmd_fast_unlit_quad(uint32 primitive, uint32 vertices, uint32 
                     xport_gte_execute(0x168002E);
                     if (kind == 1)
                     {
-                        color = r_u32(current + 16);
+                        color = gs_tmd_word(current + 16);
                         depth = xport_gte_read_data(7);
                         (*(work + 7) = color);
                     }
                     else if (kind == 3)
                     {
-                        uv2 = r_u32(current + 12);
+                        uv2 = gs_tmd_word(current + 12);
                         (*(work + 3) = uv0);
                         (*(work + 6) = uv1);
                         (*(work + 9) = uv2);
-                        uv0 = r_u32(current + 16);
+                        uv0 = gs_tmd_word(current + 16);
                         depth = xport_gte_read_data(7);
                         (*(work + 12) = uv0);
                     }
@@ -8957,18 +9122,18 @@ static uint32 *gs_tmd_fast_unlit_quad(uint32 primitive, uint32 vertices, uint32 
 
 static uint32 *gs_tmd_fast_gradient_nl(uint32 primitive, uint32 vertices, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 scratch, uint32 gouraud)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 index, addresses[3], flag, slot, color, depth, depth_shift;
     w_u32(scratch + 12, shift);
     w_u32(scratch + 16, base);
     while ((sint32)count > 0)
     {
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + 18 + index * (gouraud ? 4 : 2)) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + 18 + index * (gouraud ? 4 : 2)) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
-        color = r_u32(primitive + 4);
+        color = gs_tmd_word(primitive + 4);
         if (!gouraud)
             color = (color & 0xFFFFFF) | 0x30000000;
         work = gs_tmd_work_buffer(work, 7);
@@ -8978,22 +9143,22 @@ static uint32 *gs_tmd_fast_gradient_nl(uint32 primitive, uint32 vertices, uint32
         if (r_s32(scratch + 36) >= 0)
         {
             xport_gte_execute(0x1400006);
-            (*(work + 3) = r_u32(primitive + 8));
+            (*(work + 3) = gs_tmd_word(primitive + 8));
             w_u32(scratch + 24, xport_gte_read_data(24));
             if (r_s32(scratch + 24) > 0)
             {
                 for (index = 0; index < 3; ++index)
                     (*(work + 2 + index * 2) = xport_gte_read_data(12 + index));
                 xport_gte_execute(0x158002D);
-                (*(work + 5) = r_u32(primitive + 12));
+                (*(work + 5) = gs_tmd_word(primitive + 12));
                 w_u32(scratch + 24, xport_gte_read_data(7));
                 depth = r_u32(scratch + 24);
                 depth_shift = r_u32(scratch + 12);
                 slot = (uint32)((sint32)depth >> (depth_shift & 31));
                 slot = (slot << 2) + r_u32(scratch + 16);
                 w_u32(scratch + 52, slot);
-                (*(work) = (r_u32(slot) & 0xFFFFFF) | 0x06000000);
-                w_u32(r_u32(scratch + 52), gpu_packet_link((uintptr_t)work));
+                (*(work) = (*gs_tmd_slot(slot) & 0xFFFFFF) | 0x06000000);
+                *gs_tmd_slot(r_u32(scratch + 52)) = gpu_packet_link((uintptr)work);
                 work += 7;
             }
         }
@@ -9496,8 +9661,8 @@ static uint32 gs_subdivision_slot(uint32 scratch)
 static void gs_subdivision_link_f3(uint32 **cursor, uint32 scratch, uint32 slot)
 {
     uint32 *work = gs_tmd_work_buffer(*cursor, 5);
-    (*(work) = (r_u32(slot) & 0xFFFFFF) | 0x04000000);
-    w_u32(r_u32(scratch + 52), gpu_packet_link((uintptr_t)work));
+    (*(work) = (*gs_tmd_slot(slot) & 0xFFFFFF) | 0x04000000);
+    *gs_tmd_slot(r_u32(scratch + 52)) = gpu_packet_link((uintptr)work);
     *cursor = work + 5;
 }
 
@@ -9592,7 +9757,7 @@ static uint32 *gs_a4_div_f3(uint32 primitive, uint32 vertices, uint32 normals, u
     uint32 index_offset = mode == 3 ? 8 : 10;
     w_u16(scratch + 48, (uint32)(gs_screen_width / 2));
     w_u16(scratch + 50, (uint32)(gs_screen_height / 2));
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
     w_u32(scratch + 28, (uint32)gs_subdivision_distance);
     w_u16(scratch + 32, (uint32)gs_subdivision_width);
@@ -9607,11 +9772,11 @@ static uint32 *gs_a4_div_f3(uint32 primitive, uint32 vertices, uint32 normals, u
     while ((sint32)count > 0)
     {
         if (mode == 1 || mode == 2)
-            xport_gte_write_data(6, r_u32(primitive + 4));
+            xport_gte_write_data(6, gs_tmd_word(primitive + 4));
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + index_offset + index * 2) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * 2) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
@@ -9626,12 +9791,12 @@ static uint32 *gs_a4_div_f3(uint32 primitive, uint32 vertices, uint32 normals, u
                     (*(work + 2 + index) = xport_gte_read_data(12 + index));
                 xport_gte_execute(0x158002D);
                 if (mode == 0 || mode == 3)
-                    (*(work + 1) = r_u32(primitive + 4));
+                    (*(work + 1) = gs_tmd_word(primitive + 4));
                 w_u32(scratch + 24, xport_gte_read_data(7));
                 if (mode == 1 || mode == 2)
                 {
-                    normal = normals + (uint32)r_u16(primitive + 8) * 8;
-                    gs_tmd_load_vector(normal, 0);
+                    normal = normals + (uint32)gs_tmd_half(primitive + 8) * 8;
+                    gs_tmd_project_vector(normal, 0);
                     xport_gte_execute(mode == 2 ? 0xE80413 : 0x108041B);
                     slot = gs_subdivision_slot(scratch);
                     (*(work + 1) = xport_gte_read_data(22));
@@ -9656,11 +9821,11 @@ static uint32 *gs_a4_div_f3(uint32 primitive, uint32 vertices, uint32 normals, u
                     if (mode == 1 || mode == 2)
                         w_u32(scratch + 60, xport_gte_read_data(22));
                     else
-                        w_u32(scratch + 60, r_u32(primitive + 4));
+                        w_u32(scratch + 60, gs_tmd_word(primitive + 4));
                     for (index = 0; index < 3; ++index)
                     {
-                        normal = vertices + (uint32)r_u16(primitive + index_offset + index * 2) * 8;
-                        gs_subdivision_copy_vector(scratch + 76 + index * 8, normal);
+                        normal = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * 2) * 8;
+                        gs_tmd_copy_vector(scratch + 76 + index * 8, normal);
                     }
                     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
                     gs_subdivision_recurse_f3(scratch + 76, scratch, 0, &work);
@@ -9762,8 +9927,8 @@ static uint32 gs_subdivision_g3_bounds(uint32 packet, uint32 scratch)
 static void gs_subdivision_link_g3(uint32 **cursor, uint32 scratch, uint32 slot)
 {
     uint32 *work = gs_tmd_work_buffer(*cursor, 7);
-    (*(work) = (r_u32(slot) & 0xFFFFFF) | 0x06000000);
-    w_u32(r_u32(scratch + 52), gpu_packet_link((uintptr_t)work));
+    (*(work) = (*gs_tmd_slot(slot) & 0xFFFFFF) | 0x06000000);
+    *gs_tmd_slot(r_u32(scratch + 52)) = gpu_packet_link((uintptr)work);
     *cursor = work + 7;
 }
 
@@ -9864,7 +10029,7 @@ static uint32 *gs_a4_div_g3_unlit(uint32 primitive, uint32 vertices, uint32 *wor
     uint32 base, index, addresses[3], slot, depth, flags, threshold, subdivide, color;
     w_u16(scratch + 48, (uint32)(gs_screen_width / 2));
     w_u16(scratch + 50, (uint32)(gs_screen_height / 2));
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
     w_u32(scratch + 28, (uint32)gs_subdivision_distance);
     w_u16(scratch + 32, (uint32)gs_subdivision_width);
@@ -9879,18 +10044,18 @@ static uint32 *gs_a4_div_g3_unlit(uint32 primitive, uint32 vertices, uint32 *wor
     while ((sint32)count > 0)
     {
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + (distinct_colors ? 16 + index * 2 : 10 + index * 4)) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + (distinct_colors ? 16 + index * 2 : 10 + index * 4)) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         work = gs_tmd_work_buffer(work, 7);
-        color = r_u32(primitive + 4);
+        color = gs_tmd_word(primitive + 4);
         if (distinct_colors)
             color |= 0x30000000;
         (*(work + 1) = color);
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
-        (*(work + 3) = r_u32(primitive + (distinct_colors ? 8 : 4)));
+        (*(work + 3) = gs_tmd_word(primitive + (distinct_colors ? 8 : 4)));
         w_u32(scratch + 24, xport_gte_read_data(24));
         if (r_s32(scratch + 24) > 0)
         {
@@ -9901,10 +10066,10 @@ static uint32 *gs_a4_div_g3_unlit(uint32 primitive, uint32 vertices, uint32 *wor
                     (*(work + 2 + index * 2) = xport_gte_read_data(12 + index));
                 xport_gte_execute(0x158002D);
                 if (!distinct_colors)
-                    (*(work + 5) = r_u32(primitive + 4));
+                    (*(work + 5) = gs_tmd_word(primitive + 4));
                 w_u32(scratch + 24, xport_gte_read_data(7));
                 if (distinct_colors)
-                    (*(work + 5) = r_u32(primitive + 12));
+                    (*(work + 5) = gs_tmd_word(primitive + 12));
                 depth = r_u32(scratch + 24);
                 flags = r_u32(scratch + 12);
                 base = r_u32(scratch + 16);
@@ -9916,19 +10081,19 @@ static uint32 *gs_a4_div_g3_unlit(uint32 primitive, uint32 vertices, uint32 *wor
                 w_u32(scratch + 52, slot);
                 if (subdivide || r_s32(scratch + 36) < 0)
                 {
-                    gs_subdivision_copy_vector(scratch + 84, vertices + (uint32)r_u16(primitive + (distinct_colors ? 16 : 10)) * 8);
+                    gs_tmd_copy_vector(scratch + 84, vertices + (uint32)gs_tmd_half(primitive + (distinct_colors ? 16 : 10)) * 8);
                     if (distinct_colors)
                         for (index = 0; index < 3; ++index)
                             w_u32(scratch + 92 + index * 12, (memcpy(&wire_word_197, work + 1 + index * 2, sizeof(wire_word_197)), wire_word_197) | 0x30000000);
                     else
                     {
-                        color = r_u32(primitive + 4);
+                        color = gs_tmd_word(primitive + 4);
                         w_u32(scratch + 92, color);
                         w_u32(scratch + 104, color);
                         w_u32(scratch + 116, color);
                     }
                     for (index = 1; index < 3; ++index)
-                        gs_subdivision_copy_vector(scratch + 84 + index * 12, vertices + (uint32)r_u16(primitive + (distinct_colors ? 16 + index * 2 : 10 + index * 4)) * 8);
+                        gs_tmd_copy_vector(scratch + 84 + index * 12, vertices + (uint32)gs_tmd_half(primitive + (distinct_colors ? 16 + index * 2 : 10 + index * 4)) * 8);
                     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
                     gs_subdivision_recurse_g3(scratch + 84, scratch, 0, &work);
                 }
@@ -9960,7 +10125,7 @@ static uint32 *gs_a4_div_g3_lit(uint32 primitive, uint32 vertices, uint32 normal
     uint32 base, index, addresses[3], slot, depth, threshold, vertex;
     w_u16(scratch + 48, (uint32)(gs_screen_width / 2));
     w_u16(scratch + 50, (uint32)(gs_screen_height / 2));
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
     w_u32(scratch + 28, (uint32)gs_subdivision_distance);
     w_u16(scratch + 32, (uint32)gs_subdivision_width);
@@ -9971,11 +10136,11 @@ static uint32 *gs_a4_div_g3_lit(uint32 primitive, uint32 vertices, uint32 normal
     w_u32(scratch + 16, base);
     while ((sint32)count > 0)
     {
-        xport_gte_write_data(6, r_u32(primitive + 4));
+        xport_gte_write_data(6, gs_tmd_word(primitive + 4));
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + 10 + index * 4) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + 10 + index * 4) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
@@ -9988,9 +10153,9 @@ static uint32 *gs_a4_div_g3_lit(uint32 primitive, uint32 vertices, uint32 normal
             xport_gte_execute(0x158002D);
             w_u32(scratch + 24, xport_gte_read_data(7));
             for (index = 0; index < 3; ++index)
-                addresses[index] = normals + (uint32)r_u16(primitive + 8 + index * 4) * 8;
+                addresses[index] = normals + (uint32)gs_tmd_half(primitive + 8 + index * 4) * 8;
             for (index = 0; index < 3; ++index)
-                gs_tmd_load_vector(addresses[index], index);
+                gs_tmd_project_vector(addresses[index], index);
             xport_gte_execute(fog ? 0xF80416 : 0x118043F);
             slot = gs_subdivision_slot(scratch);
             for (index = 0; index < 3; ++index)
@@ -10001,8 +10166,8 @@ static uint32 *gs_a4_div_g3_lit(uint32 primitive, uint32 vertices, uint32 normal
             {
                 for (index = 0; index < 3; ++index)
                 {
-                    vertex = vertices + (uint32)r_u16(primitive + 10 + index * 4) * 8;
-                    gs_subdivision_copy_vector(scratch + 84 + index * 12, vertex);
+                    vertex = vertices + (uint32)gs_tmd_half(primitive + 10 + index * 4) * 8;
+                    gs_tmd_copy_vector(scratch + 84 + index * 12, vertex);
                     w_u32(scratch + 92 + index * 12, (memcpy(&wire_word_200, work + 1 + index * 2, sizeof(wire_word_200)), wire_word_200));
                 }
                 w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
@@ -10083,8 +10248,8 @@ static uint32 gs_subdivision_f4_slot(uint32 scratch)
 static void gs_subdivision_f4_link(uint32 **cursor, uint32 scratch, uint32 slot, uint32 words)
 {
     uint32 *work = gs_tmd_work_buffer(*cursor, words);
-    (*(work) = (r_u32(slot) & 0xFFFFFF) | ((words - 1) << 24));
-    w_u32(r_u32(scratch + 56), gpu_packet_link((uintptr_t)work));
+    (*(work) = (*gs_tmd_slot(slot) & 0xFFFFFF) | ((words - 1) << 24));
+    *gs_tmd_slot(r_u32(scratch + 56)) = gpu_packet_link((uintptr)work);
     *cursor = work + words;
 }
 
@@ -10189,7 +10354,7 @@ static uint32 *gs_a4_div_f4(uint32 primitive, uint32 vertices, uint32 normals, u
     uint32 base, index, addresses[3], slot, depth, flags, threshold, subdivide, vertex;
     uint32 index_offset = mode == 3 ? 8 : 10;
     uint32 *packet;
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     if (mode == 2)
     {
         w_u32(scratch + 12, shift);
@@ -10224,15 +10389,15 @@ static uint32 *gs_a4_div_f4(uint32 primitive, uint32 vertices, uint32 normals, u
     if (mode != 3)
         w_u32(scratch + 16, base);
     if (mode == 2)
-        xport_gte_write_data(6, r_u32(primitive + 4));
+        xport_gte_write_data(6, gs_tmd_word(primitive + 4));
     while ((sint32)count > 0)
     {
         if (mode == 1)
-            xport_gte_write_data(6, r_u32(primitive + 4));
+            xport_gte_write_data(6, gs_tmd_word(primitive + 4));
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + index_offset + index * 2) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * 2) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
@@ -10241,15 +10406,15 @@ static uint32 *gs_a4_div_f4(uint32 primitive, uint32 vertices, uint32 normals, u
         {
             if (mode == 1 || mode == 2)
             {
-                vertex = normals + (uint32)r_u16(primitive + 8) * 8;
-                gs_tmd_load_vector(vertex, 0);
+                vertex = normals + (uint32)gs_tmd_half(primitive + 8) * 8;
+                gs_tmd_project_vector(vertex, 0);
                 xport_gte_execute(mode == 2 ? 0xE80413 : 0x108041B);
             }
             work = gs_tmd_work_buffer(work, 6);
             for (index = 0; index < 3; ++index)
                 (*(work + 2 + index) = xport_gte_read_data(12 + index));
-            vertex = vertices + (uint32)r_u16(primitive + index_offset + 6) * 8;
-            gs_tmd_load_vector(vertex, 0);
+            vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + 6) * 8;
+            gs_tmd_project_vector(vertex, 0);
             xport_gte_execute(0x180001);
             w_u32(scratch + 40, xport_gte_read_flag());
             flags = r_u32(scratch + 40) & 0x40000;
@@ -10258,7 +10423,7 @@ static uint32 *gs_a4_div_f4(uint32 primitive, uint32 vertices, uint32 normals, u
                 (*(work + 5) = xport_gte_read_data(14));
                 xport_gte_execute(0x168002E);
                 if (mode == 0 || mode == 3)
-                    (*(work + 1) = r_u32(primitive + 4));
+                    (*(work + 1) = gs_tmd_word(primitive + 4));
                 w_u32(scratch + 24, xport_gte_read_data(7));
                 depth = r_u32(scratch + 24);
                 flags = r_u32(scratch + 12);
@@ -10274,11 +10439,11 @@ static uint32 *gs_a4_div_f4(uint32 primitive, uint32 vertices, uint32 normals, u
                     if (mode == 1 || mode == 2)
                         w_u32(scratch + 64, xport_gte_read_data(22));
                     else
-                        w_u32(scratch + 64, r_u32(primitive + 4));
+                        w_u32(scratch + 64, gs_tmd_word(primitive + 4));
                     for (index = 0; index < 4; ++index)
                     {
-                        vertex = vertices + (uint32)r_u16(primitive + index_offset + index * 2) * 8;
-                        gs_subdivision_copy_vector(scratch + 84 + index * 8, vertex);
+                        vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * 2) * 8;
+                        gs_tmd_copy_vector(scratch + 84 + index * 8, vertex);
                     }
                     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
                     gs_subdivision_recurse_f4(scratch + 84, scratch, 0, &work);
@@ -10471,7 +10636,7 @@ static uint32 *gs_a4_div_g4_unlit(uint32 primitive, uint32 vertices, uint32 *wor
     uint32 index_stride = multicolor ? 2 : 4;
     w_u16(scratch + 52, (uint32)(gs_screen_width / 2));
     w_u16(scratch + 54, (uint32)(gs_screen_height / 2));
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
     w_u32(scratch + 28, (uint32)gs_subdivision_distance);
     w_u16(scratch + 32, (uint32)gs_subdivision_width);
@@ -10486,31 +10651,31 @@ static uint32 *gs_a4_div_g4_unlit(uint32 primitive, uint32 vertices, uint32 *wor
     while ((sint32)count > 0)
     {
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + index_offset + index * index_stride) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * index_stride) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         if (!multicolor)
         {
             work = gs_tmd_work_buffer(work, 9);
-            (*(work + 1) = r_u32(primitive + 4));
-            (*(work + 3) = r_u32(primitive + 4));
+            (*(work + 1) = gs_tmd_word(primitive + 4));
+            (*(work + 3) = gs_tmd_word(primitive + 4));
         }
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
         if (!multicolor)
-            (*(work + 5) = r_u32(primitive + 4));
+            (*(work + 5) = gs_tmd_word(primitive + 4));
         w_u32(scratch + 24, xport_gte_read_data(24));
         if (r_s32(scratch + 24) > 0)
         {
             work = gs_tmd_work_buffer(work, 9);
             for (index = 0; index < 3; ++index)
                 (*(work + 2 + index * 2) = xport_gte_read_data(12 + index));
-            vertex = vertices + (uint32)r_u16(primitive + index_offset + 3 * index_stride) * 8;
-            gs_tmd_load_vector(vertex, 0);
+            vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + 3 * index_stride) * 8;
+            gs_tmd_project_vector(vertex, 0);
             xport_gte_execute(0x180001);
             if (multicolor)
-                (*(work + 1) = r_u32(primitive + 4) | 0x38000000);
+                (*(work + 1) = gs_tmd_word(primitive + 4) | 0x38000000);
             w_u32(scratch + 40, xport_gte_read_flag());
             flags = r_u32(scratch + 40) & 0x40000;
             if (flags == 0 || (r_u32(scratch + 36) & 0x40000) == 0)
@@ -10520,10 +10685,10 @@ static uint32 *gs_a4_div_g4_unlit(uint32 primitive, uint32 vertices, uint32 *wor
                 if (multicolor)
                 {
                     for (index = 1; index < 4; ++index)
-                        (*(work + 1 + index * 2) = r_u32(primitive + 4 + index * 4));
+                        (*(work + 1 + index * 2) = gs_tmd_word(primitive + 4 + index * 4));
                 }
                 else
-                    (*(work + 7) = r_u32(primitive + 4));
+                    (*(work + 7) = gs_tmd_word(primitive + 4));
                 w_u32(scratch + 24, xport_gte_read_data(7));
                 depth = r_u32(scratch + 24);
                 flags = r_u32(scratch + 12);
@@ -10538,20 +10703,20 @@ static uint32 *gs_a4_div_g4_unlit(uint32 primitive, uint32 vertices, uint32 *wor
                     if (multicolor)
                     {
                         for (index = 0; index < 4; ++index)
-                            w_u32(scratch + 104 + index * 12, r_u32(primitive + 4 + index * 4) | 0x38000000);
+                            w_u32(scratch + 104 + index * 12, gs_tmd_word(primitive + 4 + index * 4) | 0x38000000);
                     }
                     else
                     {
-                        vertex = vertices + (uint32)r_u16(primitive + 10) * 8;
-                        gs_subdivision_copy_vector(scratch + 96, vertex);
-                        color = r_u32(primitive + 4);
+                        vertex = vertices + (uint32)gs_tmd_half(primitive + 10) * 8;
+                        gs_tmd_copy_vector(scratch + 96, vertex);
+                        color = gs_tmd_word(primitive + 4);
                         for (index = 0; index < 4; ++index)
                             w_u32(scratch + 104 + index * 12, color);
                     }
                     for (index = multicolor ? 0 : 1; index < 4; ++index)
                     {
-                        vertex = vertices + (uint32)r_u16(primitive + index_offset + index * index_stride) * 8;
-                        gs_subdivision_copy_vector(scratch + 96 + index * 12, vertex);
+                        vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * index_stride) * 8;
+                        gs_tmd_copy_vector(scratch + 96 + index * 12, vertex);
                     }
                     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
                     gs_subdivision_recurse_g4(scratch + 96, scratch, 0, &work);
@@ -10584,7 +10749,7 @@ static uint32 *gs_a4_div_g4_lit(uint32 primitive, uint32 vertices, uint32 normal
     uint32 base, index, addresses[3], vertex, slot, depth, threshold;
     w_u16(scratch + 52, (uint32)(gs_screen_width / 2));
     w_u16(scratch + 54, (uint32)(gs_screen_height / 2));
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     if (fog)
     {
         w_u32(scratch + 12, shift);
@@ -10605,15 +10770,15 @@ static uint32 *gs_a4_div_g4_lit(uint32 primitive, uint32 vertices, uint32 normal
     w_u8(scratch + 67, 0x38);
     w_u32(scratch + 16, base);
     if (fog)
-        xport_gte_write_data(6, r_u32(primitive + 4));
+        xport_gte_write_data(6, gs_tmd_word(primitive + 4));
     while ((sint32)count > 0)
     {
         if (!fog)
-            xport_gte_write_data(6, r_u32(primitive + 4));
+            xport_gte_write_data(6, gs_tmd_word(primitive + 4));
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + 10 + index * 4) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + 10 + index * 4) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
@@ -10623,8 +10788,8 @@ static uint32 *gs_a4_div_g4_lit(uint32 primitive, uint32 vertices, uint32 normal
             work = gs_tmd_work_buffer(work, 9);
             for (index = 0; index < 3; ++index)
                 (*(work + 2 + index * 2) = xport_gte_read_data(12 + index));
-            vertex = vertices + (uint32)r_u16(primitive + 22) * 8;
-            gs_tmd_load_vector(vertex, 0);
+            vertex = vertices + (uint32)gs_tmd_half(primitive + 22) * 8;
+            gs_tmd_project_vector(vertex, 0);
             xport_gte_execute(0x180001);
             w_u32(scratch + 40, xport_gte_read_flag());
             if ((r_u32(scratch + 40) & 0x40000) == 0 || (r_u32(scratch + 36) & 0x40000) == 0)
@@ -10633,15 +10798,15 @@ static uint32 *gs_a4_div_g4_lit(uint32 primitive, uint32 vertices, uint32 normal
                 xport_gte_execute(0x168002E);
                 w_u32(scratch + 24, xport_gte_read_data(7));
                 for (index = 0; index < 3; ++index)
-                    addresses[index] = normals + (uint32)r_u16(primitive + 8 + index * 4) * 8;
+                    addresses[index] = normals + (uint32)gs_tmd_half(primitive + 8 + index * 4) * 8;
                 for (index = 0; index < 3; ++index)
-                    gs_tmd_load_vector(addresses[index], index);
+                    gs_tmd_project_vector(addresses[index], index);
                 xport_gte_execute(fog ? 0xF80416 : 0x118043F);
                 slot = gs_subdivision_f4_slot(scratch);
                 for (index = 0; index < 3; ++index)
                     (*(work + 1 + index * 2) = xport_gte_read_data(20 + index));
-                vertex = normals + (uint32)r_u16(primitive + 20) * 8;
-                gs_tmd_load_vector(vertex, 0);
+                vertex = normals + (uint32)gs_tmd_half(primitive + 20) * 8;
+                gs_tmd_project_vector(vertex, 0);
                 xport_gte_execute(fog ? 0xE80413 : 0x108041B);
                 (*(work + 7) = xport_gte_read_data(22));
                 depth = r_u32(scratch + 24);
@@ -10650,8 +10815,8 @@ static uint32 *gs_a4_div_g4_lit(uint32 primitive, uint32 vertices, uint32 normal
                 {
                     for (index = 0; index < 4; ++index)
                     {
-                        vertex = vertices + (uint32)r_u16(primitive + 10 + index * 4) * 8;
-                        gs_subdivision_copy_vector(scratch + 96 + index * 12, vertex);
+                        vertex = vertices + (uint32)gs_tmd_half(primitive + 10 + index * 4) * 8;
+                        gs_tmd_copy_vector(scratch + 96 + index * 12, vertex);
                         w_u32(scratch + 104 + index * 12, (memcpy(&wire_word_228, work + 1 + index * 2, sizeof(wire_word_228)), wire_word_228));
                     }
                     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
@@ -10681,8 +10846,8 @@ uint32 *GsA4divG4LFG(uint32 primitive, uint32 vertices, uint32 normals, uint32 *
 static void gs_subdivision_link_tf3(uint32 **cursor, uint32 scratch, uint32 slot)
 {
     uint32 *work = gs_tmd_work_buffer(*cursor, 8);
-    (*(work) = (r_u32(slot) & 0xFFFFFF) | 0x07000000);
-    w_u32(r_u32(scratch + 52), gpu_packet_link((uintptr_t)work));
+    (*(work) = (*gs_tmd_slot(slot) & 0xFFFFFF) | 0x07000000);
+    *gs_tmd_slot(r_u32(scratch + 52)) = gpu_packet_link((uintptr)work);
     *cursor = work + 8;
 }
 
@@ -10799,7 +10964,7 @@ static uint32 *gs_a4_div_tf3(uint32 primitive, uint32 vertices, uint32 normals, 
     uint32 index_offset = colored ? 20 : 18;
     w_u16(scratch + 48, (uint32)(gs_screen_width / 2));
     w_u16(scratch + 50, (uint32)(gs_screen_height / 2));
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     w_u32(scratch + 12, mode == 3 ? shift + 2 : shift);
     w_u16(scratch + 32, (uint32)gs_subdivision_width);
     w_u16(scratch + 34, (uint32)gs_subdivision_height);
@@ -10818,13 +10983,13 @@ static uint32 *gs_a4_div_tf3(uint32 primitive, uint32 vertices, uint32 normals, 
     while ((sint32)count > 0)
     {
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + index_offset + index * 2) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * 2) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         work = gs_tmd_work_buffer(work, 8);
-        (*(work + 3) = r_u32(primitive + 4));
-        (*(work + 7) = r_u32(primitive + 12));
+        (*(work + 3) = gs_tmd_word(primitive + 4));
+        (*(work + 7) = gs_tmd_word(primitive + 12));
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
         w_u32(scratch + 24, xport_gte_read_data(24));
@@ -10834,15 +10999,15 @@ static uint32 *gs_a4_div_tf3(uint32 primitive, uint32 vertices, uint32 normals, 
                 (*(work + 2 + index * 2) = xport_gte_read_data(12 + index));
             xport_gte_execute(0x158002D);
             if (colored)
-                (*(work + 1) = r_u32(primitive + 16) | 0x24000000);
+                (*(work + 1) = gs_tmd_word(primitive + 16) | 0x24000000);
             w_u32(scratch + 24, xport_gte_read_data(7));
             if (lit)
             {
-                vertex = normals + (uint32)r_u16(primitive + 16) * 8;
-                gs_tmd_load_vector(vertex, 0);
+                vertex = normals + (uint32)gs_tmd_half(primitive + 16) * 8;
+                gs_tmd_project_vector(vertex, 0);
                 xport_gte_execute(mode == 3 ? 0xE80413 : 0x108041B);
             }
-            (*(work + 5) = r_u32(primitive + 8));
+            (*(work + 5) = gs_tmd_word(primitive + 8));
             slot = gs_subdivision_slot(scratch);
             if (!colored)
                 (*(work + 1) = lit ? xport_gte_read_data(22) : 0x24808080);
@@ -10856,14 +11021,14 @@ static uint32 *gs_a4_div_tf3(uint32 primitive, uint32 vertices, uint32 normals, 
                     w_u32(scratch + 60, (memcpy(&wire_word_242, work + 1, sizeof(wire_word_242)), wire_word_242));
                 for (index = 0; index < 3; ++index)
                 {
-                    vertex = vertices + (uint32)r_u16(primitive + index_offset + index * 2) * 8;
-                    gs_subdivision_copy_vector(scratch + 88 + index * 8, vertex);
+                    vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * 2) * 8;
+                    gs_tmd_copy_vector(scratch + 88 + index * 8, vertex);
                 }
                 for (index = 0; index < 3; ++index)
-                    w_u16(scratch + 94 + index * 8, r_u16(primitive + 4 + index * 4));
-                w_u16(scratch + 70, r_u16(primitive + 6));
+                    w_u16(scratch + 94 + index * 8, gs_tmd_half(primitive + 4 + index * 4));
+                w_u16(scratch + 70, gs_tmd_half(primitive + 6));
                 w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
-                w_u16(scratch + 78, r_u16(primitive + 10));
+                w_u16(scratch + 78, gs_tmd_half(primitive + 10));
                 gs_subdivision_recurse_tf3(scratch + 88, scratch, 0, &work);
             }
             else
@@ -11009,7 +11174,7 @@ static uint32 *gs_a4_div_tf4(uint32 primitive, uint32 vertices, uint32 normals, 
     uint32 colored = mode == 1;
     uint32 lit = mode >= 2;
     uint32 index_offset = colored ? 24 : 22;
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     if (lit)
     {
         w_u32(scratch + 12, shift);
@@ -11057,50 +11222,50 @@ static uint32 *gs_a4_div_tf4(uint32 primitive, uint32 vertices, uint32 normals, 
     while ((sint32)count > 0)
     {
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + index_offset + index * 2) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * 2) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         work = gs_tmd_work_buffer(work, 10);
-        (*(work + 3) = r_u32(primitive + 4));
+        (*(work + 3) = gs_tmd_word(primitive + 4));
         if (lit)
-            (*(work + 7) = r_u32(primitive + 12));
+            (*(work + 7) = gs_tmd_word(primitive + 12));
         if (colored)
-            (*(work + 5) = r_u32(primitive + 8));
+            (*(work + 5) = gs_tmd_word(primitive + 8));
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
         if (colored)
-            (*(work + 7) = r_u32(primitive + 12));
+            (*(work + 7) = gs_tmd_word(primitive + 12));
         else
-            (*(work + 9) = r_u32(primitive + 16));
+            (*(work + 9) = gs_tmd_word(primitive + 16));
         w_u32(scratch + 24, xport_gte_read_data(24));
         if (r_s32(scratch + 24) > 0)
         {
             if (lit)
             {
-                vertex = normals + (uint32)r_u16(primitive + 20) * 8;
-                gs_tmd_load_vector(vertex, 0);
+                vertex = normals + (uint32)gs_tmd_half(primitive + 20) * 8;
+                gs_tmd_project_vector(vertex, 0);
                 xport_gte_execute(mode == 3 ? 0xE80413 : 0x108041B);
-                (*(work + 5) = r_u32(primitive + 8));
+                (*(work + 5) = gs_tmd_word(primitive + 8));
             }
             for (index = 0; index < 3; ++index)
                 (*(work + 2 + index * 2) = xport_gte_read_data(12 + index));
-            vertex = vertices + (uint32)r_u16(primitive + index_offset + 6) * 8;
-            gs_tmd_load_vector(vertex, 0);
+            vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + 6) * 8;
+            gs_tmd_project_vector(vertex, 0);
             xport_gte_execute(0x180001);
             if (colored)
-                (*(work + 9) = r_u32(primitive + 16));
+                (*(work + 9) = gs_tmd_word(primitive + 16));
             else if (!lit)
-                (*(work + 5) = r_u32(primitive + 8));
+                (*(work + 5) = gs_tmd_word(primitive + 8));
             w_u32(scratch + 40, xport_gte_read_flag());
             if ((r_u32(scratch + 40) & 0x40000) == 0 || (r_u32(scratch + 36) & 0x40000) == 0)
             {
                 (*(work + 8) = xport_gte_read_data(14));
                 xport_gte_execute(0x168002E);
                 if (colored)
-                    (*(work + 1) = r_u32(primitive + 20) | 0x2C000000);
+                    (*(work + 1) = gs_tmd_word(primitive + 20) | 0x2C000000);
                 else if (!lit)
-                    (*(work + 7) = r_u32(primitive + 12));
+                    (*(work + 7) = gs_tmd_word(primitive + 12));
                 w_u32(scratch + 24, xport_gte_read_data(7));
                 slot = gs_subdivision_f4_slot(scratch);
                 if (!colored && !lit)
@@ -11115,14 +11280,14 @@ static uint32 *gs_a4_div_tf4(uint32 primitive, uint32 vertices, uint32 normals, 
                         w_u32(scratch + 64, (memcpy(&wire_word_262, work + 1, sizeof(wire_word_262)), wire_word_262));
                     for (index = 0; index < 4; ++index)
                     {
-                        vertex = vertices + (uint32)r_u16(primitive + index_offset + index * 2) * 8;
-                        gs_subdivision_copy_vector(scratch + 100 + index * 8, vertex);
+                        vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * 2) * 8;
+                        gs_tmd_copy_vector(scratch + 100 + index * 8, vertex);
                     }
                     for (index = 0; index < 4; ++index)
-                        w_u16(scratch + 106 + index * 8, r_u16(primitive + 4 + index * 4));
-                    w_u16(scratch + 74, r_u16(primitive + 6));
+                        w_u16(scratch + 106 + index * 8, gs_tmd_half(primitive + 4 + index * 4));
+                    w_u16(scratch + 74, gs_tmd_half(primitive + 6));
                     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
-                    w_u16(scratch + 82, r_u16(primitive + 10));
+                    w_u16(scratch + 82, gs_tmd_half(primitive + 10));
                     gs_subdivision_recurse_tf4(scratch + 100, scratch, 0, &work);
                 }
                 else
@@ -11204,8 +11369,8 @@ static uint32 gs_subdivision_tg3_bounds(uint32 packet, uint32 scratch)
 static void gs_subdivision_link_tg3(uint32 **cursor, uint32 scratch, uint32 slot)
 {
     uint32 *work = gs_tmd_work_buffer(*cursor, 10);
-    (*(work) = (r_u32(slot) & 0xFFFFFF) | 0x09000000);
-    w_u32(r_u32(scratch + 52), gpu_packet_link((uintptr_t)work));
+    (*(work) = (*gs_tmd_slot(slot) & 0xFFFFFF) | 0x09000000);
+    *gs_tmd_slot(r_u32(scratch + 52)) = gpu_packet_link((uintptr)work);
     *cursor = work + 10;
 }
 
@@ -11330,7 +11495,7 @@ static uint32 *gs_a4_div_tg3(uint32 primitive, uint32 vertices, uint32 normals, 
     uint32 index_stride = colored ? 2 : 4;
     w_u16(scratch + 48, (uint32)(gs_screen_width / 2));
     w_u16(scratch + 50, (uint32)(gs_screen_height / 2));
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     if (lit)
     {
         w_u32(scratch + 12, shift);
@@ -11366,20 +11531,20 @@ static uint32 *gs_a4_div_tg3(uint32 primitive, uint32 vertices, uint32 normals, 
     while ((sint32)count > 0)
     {
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + index_offset + index * index_stride) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * index_stride) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         work = gs_tmd_work_buffer(work, 10);
-        (*(work + 3) = r_u32(primitive + 4));
+        (*(work + 3) = gs_tmd_word(primitive + 4));
         if (colored)
-            (*(work + 6) = r_u32(primitive + 8));
+            (*(work + 6) = gs_tmd_word(primitive + 8));
         else
-            (*(work + 9) = r_u32(primitive + 12));
+            (*(work + 9) = gs_tmd_word(primitive + 12));
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
         if (colored)
-            (*(work + 9) = r_u32(primitive + 12));
+            (*(work + 9) = gs_tmd_word(primitive + 12));
         else if (!lit)
             (*(work + 4) = 0x808080);
         w_u32(scratch + 24, xport_gte_read_data(24));
@@ -11389,26 +11554,26 @@ static uint32 *gs_a4_div_tg3(uint32 primitive, uint32 vertices, uint32 normals, 
                 (*(work + 2 + index * 3) = xport_gte_read_data(12 + index));
             xport_gte_execute(0x158002D);
             if (colored)
-                (*(work + 1) = r_u32(primitive + 16) | 0x34000000);
+                (*(work + 1) = gs_tmd_word(primitive + 16) | 0x34000000);
             else if (!lit)
                 (*(work + 7) = 0x808080);
             w_u32(scratch + 24, xport_gte_read_data(7));
             if (lit)
             {
                 for (index = 0; index < 3; ++index)
-                    addresses[index] = normals + (uint32)r_u16(primitive + 16 + index * 4) * 8;
+                    addresses[index] = normals + (uint32)gs_tmd_half(primitive + 16 + index * 4) * 8;
                 for (index = 0; index < 3; ++index)
-                    gs_tmd_load_vector(addresses[index], index);
+                    gs_tmd_project_vector(addresses[index], index);
                 xport_gte_execute(mode == 3 ? 0xF80416 : 0x118043F);
             }
             if (colored)
             {
-                (*(work + 4) = r_u32(primitive + 20));
-                (*(work + 7) = r_u32(primitive + 24));
+                (*(work + 4) = gs_tmd_word(primitive + 20));
+                (*(work + 7) = gs_tmd_word(primitive + 24));
             }
             else
             {
-                vertex = r_u32(primitive + 8);
+                vertex = gs_tmd_word(primitive + 8);
                 if (!lit)
                     (*(work + 1) = 0x34808080);
                 (*(work + 6) = vertex);
@@ -11432,15 +11597,15 @@ static uint32 *gs_a4_div_tg3(uint32 primitive, uint32 vertices, uint32 normals, 
             subdivide:
                 for (index = 0; index < 3; ++index)
                 {
-                    vertex = vertices + (uint32)r_u16(primitive + index_offset + index * index_stride) * 8;
-                    gs_subdivision_copy_vector(scratch + 96 + index * 12, vertex);
+                    vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * index_stride) * 8;
+                    gs_tmd_copy_vector(scratch + 96 + index * 12, vertex);
                     w_u32(scratch + 104 + index * 12, lit ? (memcpy(&wire_word_289, work + 1 + index * 3, sizeof(wire_word_289)), wire_word_289) : colored ? (memcpy(&wire_word_290, work + 1 + index * 3, sizeof(wire_word_290)), wire_word_290) | 0x34000000 : 0x34808080);
                 }
                 for (index = 0; index < 3; ++index)
-                    w_u16(scratch + 102 + index * 12, r_u16(primitive + 4 + index * 4));
-                w_u16(scratch + 70, r_u16(primitive + 6));
+                    w_u16(scratch + 102 + index * 12, gs_tmd_half(primitive + 4 + index * 4));
+                w_u16(scratch + 70, gs_tmd_half(primitive + 6));
                 w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
-                w_u16(scratch + 82, r_u16(primitive + 10));
+                w_u16(scratch + 82, gs_tmd_half(primitive + 10));
                 gs_subdivision_recurse_tg3(scratch + 96, scratch, 0, &work);
             }
             else
@@ -11637,7 +11802,7 @@ static uint32 *gs_a4_div_tg4(uint32 primitive, uint32 vertices, uint32 normals, 
     uint32 index_stride = colored ? 2 : 4;
     w_u16(scratch + 52, (uint32)(gs_screen_width / 2));
     w_u16(scratch + 54, (uint32)(gs_screen_height / 2));
-    base = r_u32(ordering_table + 4);
+    base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     if (lit)
     {
         w_u32(scratch + 12, shift);
@@ -11673,32 +11838,32 @@ static uint32 *gs_a4_div_tg4(uint32 primitive, uint32 vertices, uint32 normals, 
     while ((sint32)count > 0)
     {
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + index_offset + index * index_stride) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * index_stride) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         work = gs_tmd_work_buffer(work, 13);
-        (*(work + 3) = r_u32(primitive + 4));
-        (wire_word_303 = (uint32)(r_u32(primitive + (lit ? 12 : 8))), memcpy(work + (lit ? 9 : 6), &wire_word_303, sizeof(wire_word_303)));
+        (*(work + 3) = gs_tmd_word(primitive + 4));
+        (wire_word_303 = (uint32)(gs_tmd_word(primitive + (lit ? 12 : 8))), memcpy(work + (lit ? 9 : 6), &wire_word_303, sizeof(wire_word_303)));
         w_u32(scratch + 36, xport_gte_read_flag());
         xport_gte_execute(0x1400006);
-        (wire_word_304 = (uint32)(r_u32(primitive + (lit ? 16 : 12))), memcpy(work + (lit ? 12 : 9), &wire_word_304, sizeof(wire_word_304)));
+        (wire_word_304 = (uint32)(gs_tmd_word(primitive + (lit ? 16 : 12))), memcpy(work + (lit ? 12 : 9), &wire_word_304, sizeof(wire_word_304)));
         w_u32(scratch + 24, xport_gte_read_data(24));
         if (r_s32(scratch + 24) > 0)
         {
             for (index = 0; index < 3; ++index)
                 (*(work + 2 + index * 3) = xport_gte_read_data(12 + index));
-            vertex = vertices + (uint32)r_u16(primitive + index_offset + 3 * index_stride) * 8;
-            gs_tmd_load_vector(vertex, 0);
+            vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + 3 * index_stride) * 8;
+            gs_tmd_project_vector(vertex, 0);
             xport_gte_execute(0x180001);
             if (!lit && colored)
             {
-                (*(work + 12) = r_u32(primitive + 16));
-                (*(work + 1) = r_u32(primitive + 20) | 0x3C000000);
+                (*(work + 12) = gs_tmd_word(primitive + 16));
+                (*(work + 1) = gs_tmd_word(primitive + 20) | 0x3C000000);
             }
             else if (!lit)
             {
-                vertex = r_u32(primitive + 16);
+                vertex = gs_tmd_word(primitive + 16);
                 (*(work + 1) = 0x3C808080);
                 (*(work + 12) = vertex);
             }
@@ -11710,25 +11875,25 @@ static uint32 *gs_a4_div_tg4(uint32 primitive, uint32 vertices, uint32 normals, 
                 if (!lit)
                 {
                     for (index = 1; index < 4; ++index)
-                        (*(work + 1 + index * 3) = colored ? r_u32(primitive + 20 + index * 4) : 0x808080);
+                        (*(work + 1 + index * 3) = colored ? gs_tmd_word(primitive + 20 + index * 4) : 0x808080);
                 }
                 w_u32(scratch + 24, xport_gte_read_data(7));
                 if (lit)
                 {
                     for (index = 0; index < 3; ++index)
-                        addresses[index] = normals + (uint32)r_u16(primitive + 20 + index * 4) * 8;
+                        addresses[index] = normals + (uint32)gs_tmd_half(primitive + 20 + index * 4) * 8;
                     for (index = 0; index < 3; ++index)
-                        gs_tmd_load_vector(addresses[index], index);
+                        gs_tmd_project_vector(addresses[index], index);
                     xport_gte_execute(mode == 3 ? 0xF80416 : 0x118043F);
-                    (*(work + 6) = r_u32(primitive + 8));
+                    (*(work + 6) = gs_tmd_word(primitive + 8));
                 }
                 slot = gs_subdivision_f4_slot(scratch);
                 if (lit)
                 {
                     for (index = 0; index < 3; ++index)
                         (*(work + 1 + index * 3) = xport_gte_read_data(20 + index));
-                    vertex = normals + (uint32)r_u16(primitive + 32) * 8;
-                    gs_tmd_load_vector(vertex, 0);
+                    vertex = normals + (uint32)gs_tmd_half(primitive + 32) * 8;
+                    gs_tmd_project_vector(vertex, 0);
                     xport_gte_execute(mode == 3 ? 0xE80413 : 0x108041B);
                     (*(work + 10) = xport_gte_read_data(22));
                 }
@@ -11738,15 +11903,15 @@ static uint32 *gs_a4_div_tg4(uint32 primitive, uint32 vertices, uint32 normals, 
                 {
                     for (index = 0; index < 4; ++index)
                     {
-                        vertex = vertices + (uint32)r_u16(primitive + index_offset + index * index_stride) * 8;
-                        gs_subdivision_copy_vector(scratch + 112 + index * 12, vertex);
+                        vertex = vertices + (uint32)gs_tmd_half(primitive + index_offset + index * index_stride) * 8;
+                        gs_tmd_copy_vector(scratch + 112 + index * 12, vertex);
                         w_u32(scratch + 120 + index * 12, lit ? (memcpy(&wire_word_315, work + 1 + index * 3, sizeof(wire_word_315)), wire_word_315) : colored ? (memcpy(&wire_word_316, work + 1 + index * 3, sizeof(wire_word_316)), wire_word_316) | 0x3C000000 : 0x3C808080);
                     }
                     for (index = 0; index < 4; ++index)
-                        w_u16(scratch + 118 + index * 12, r_u16(primitive + 4 + index * 4));
-                    w_u16(scratch + 74, r_u16(primitive + 6));
+                        w_u16(scratch + 118 + index * 12, gs_tmd_half(primitive + 4 + index * 4));
+                    w_u16(scratch + 74, gs_tmd_half(primitive + 6));
                     w_u32(scratch + 20, gpu_packet_link((uintptr_t)work));
-                    w_u16(scratch + 86, r_u16(primitive + 10));
+                    w_u16(scratch + 86, gs_tmd_half(primitive + 10));
                     gs_subdivision_recurse_tg4(scratch + 112, scratch, 0, &work);
                 }
                 else
@@ -11783,20 +11948,20 @@ uint32 *GsA4divTG4LFG(uint32 primitive, uint32 vertices, uint32 normals, uint32 
 
 static uint32 *gs_tmd_fast_gradient_lit(uint32 primitive, uint32 vertices, uint32 normals, uint32 *work, uint32 count, uint32 shift, uint32 ordering_table, uint32 scratch, uint32 gouraud, uint32 fog)
 {
-    uint32 base = r_u32(ordering_table + 4);
+    uint32 base = gs_sort_ot ? 0 : r_u32(ordering_table + 4);
     uint32 index, addresses[3], normal, slot, depth, depth_shift;
     w_u32(scratch + 12, shift);
     w_u32(scratch + 16, base);
     while ((sint32)count > 0)
     {
         for (index = 0; index < 3; ++index)
-            addresses[index] = vertices + (uint32)r_u16(primitive + 18 + index * (gouraud ? 4 : 2)) * 8;
+            addresses[index] = vertices + (uint32)gs_tmd_half(primitive + 18 + index * (gouraud ? 4 : 2)) * 8;
         for (index = 0; index < 3; ++index)
-            gs_tmd_load_vector(addresses[index], index);
+            gs_tmd_project_vector(addresses[index], index);
         xport_gte_execute(0x280030);
         if (!gouraud)
         {
-            w_u32(scratch, r_u32(primitive + 4));
+            w_u32(scratch, gs_tmd_word(primitive + 4));
             w_u8(scratch + 3, 0x30);
         }
         w_u32(scratch + 36, xport_gte_read_flag());
@@ -11811,9 +11976,9 @@ static uint32 *gs_tmd_fast_gradient_lit(uint32 primitive, uint32 vertices, uint3
                     (*(work + 2 + index * 2) = xport_gte_read_data(12 + index));
                 xport_gte_execute(0x158002D);
                 w_u32(scratch + 24, xport_gte_read_data(7));
-                xport_gte_write_data(6, r_u32(gouraud ? primitive + 4 : scratch));
-                normal = (uint32)r_u16(primitive + 16) * 8 + normals;
-                gs_tmd_load_vector(normal, 0);
+                xport_gte_write_data(6, gouraud ? gs_tmd_word(primitive + 4) : r_u32(scratch));
+                normal = (uint32)gs_tmd_half(primitive + 16) * 8 + normals;
+                gs_tmd_project_vector(normal, 0);
                 xport_gte_execute(fog ? 0xE80413 : 0x108041B);
                 depth = r_u32(scratch + 24);
                 depth_shift = r_u32(scratch + 12);
@@ -11821,18 +11986,18 @@ static uint32 *gs_tmd_fast_gradient_lit(uint32 primitive, uint32 vertices, uint3
                 slot = (slot << 2) + r_u32(scratch + 16);
                 w_u32(scratch + 52, slot);
                 (*(work + 1) = xport_gte_read_data(22));
-                xport_gte_write_data(6, r_u32(primitive + 8));
-                normal = (uint32)r_u16(primitive + (gouraud ? 20 : 16)) * 8 + normals;
-                gs_tmd_load_vector(normal, 0);
+                xport_gte_write_data(6, gs_tmd_word(primitive + 8));
+                normal = (uint32)gs_tmd_half(primitive + (gouraud ? 20 : 16)) * 8 + normals;
+                gs_tmd_project_vector(normal, 0);
                 xport_gte_execute(fog ? 0xE80413 : 0x108041B);
                 slot = r_u32(scratch + 52);
-                (*(work) = (r_u32(slot) & 0xFFFFFF) | 0x06000000);
+                (*(work) = (*gs_tmd_slot(slot) & 0xFFFFFF) | 0x06000000);
                 (*(work + 3) = xport_gte_read_data(22));
-                xport_gte_write_data(6, r_u32(primitive + 12));
-                normal = (uint32)r_u16(primitive + (gouraud ? 24 : 16)) * 8 + normals;
-                gs_tmd_load_vector(normal, 0);
+                xport_gte_write_data(6, gs_tmd_word(primitive + 12));
+                normal = (uint32)gs_tmd_half(primitive + (gouraud ? 24 : 16)) * 8 + normals;
+                gs_tmd_project_vector(normal, 0);
                 xport_gte_execute(fog ? 0xE80413 : 0x108041B);
-                w_u32(r_u32(scratch + 52), gpu_packet_link((uintptr_t)work));
+                *gs_tmd_slot(r_u32(scratch + 52)) = gpu_packet_link((uintptr)work);
                 (*(work + 5) = xport_gte_read_data(22));
                 work += 7;
             }
@@ -12134,22 +12299,17 @@ void GsSetLightMode(sint32 mode)
     }
 }
 
-void gs_sort_object4(uint32 object, uint32 ordering_table, uint32 shift, uint32 scratch)
+static void gs_sort_mesh(uint32 value, uint32 object, uint32 ordering_table, uint32 shift, uint32 scratch)
 {
-    uint32 value, fog, lighting, model, primitive, remaining, vertices, normals;
+    uint32 fog, lighting, model, primitive, remaining, vertices, normals;
     uint32 code, slot, stride, count, flags;
     uint32 *next_work;
-    value = r_u32(object);
     if ((sint32)value < 0)
         return;
-    flags = r_u32(object);
     gs_sort_attributes.bits3_4 = (value >> 3) & 3;
-    value = r_u32(object);
-    gs_sort_attributes.bit5 = (flags >> 5) & 1;
-    flags = r_u32(object);
+    gs_sort_attributes.bit5 = (value >> 5) & 1;
     gs_sort_attributes.bit6 = (value >> 6) & 1;
-    value = r_u32(object);
-    gs_sort_attributes.bits9_11 = (flags >> 9) & 7;
+    gs_sort_attributes.bits9_11 = (value >> 9) & 7;
     gs_sort_attributes.bit30 = (value >> 30) & 1;
     fog = gs_sort_attributes.bits9_11 != 0;
     if (fog != 0)
@@ -12166,18 +12326,28 @@ void gs_sort_object4(uint32 object, uint32 ordering_table, uint32 shift, uint32 
         lighting = 1;
     else
         lighting = 0;
-    model = r_u32(object + 8);
-    primitive = r_u32(model + 16);
-    remaining = r_u32(model + 20);
-    vertices = r_u32(model);
-    normals = r_u32(model + 8);
+    if (gs_sort_model)
+    {
+        primitive = (uint32)(gs_sort_model->primitives - gs_sort_model->base);
+        remaining = gs_sort_model->primitive_count;
+        vertices = (uint32)(gs_sort_model->vertices - gs_sort_model->base);
+        normals = (uint32)(gs_sort_model->normals - gs_sort_model->base);
+    }
+    else
+    {
+        model = r_u32(object + 8);
+        primitive = r_u32(model + 16);
+        remaining = r_u32(model + 20);
+        vertices = r_u32(model);
+        normals = r_u32(model + 8);
+    }
     while (remaining != 0)
     {
-        code = r_u8(primitive + 3) & 0xFD;
+        code = gs_tmd_byte(primitive + 3) & 0xFD;
         switch (code)
         {
             case 0x20:
-                flags = r_u16(primitive + 2);
+                flags = gs_tmd_half(primitive + 2);
                 if ((flags & 4) != 0)
                 {
                     slot = 64 + lighting;
@@ -12218,7 +12388,7 @@ void gs_sort_object4(uint32 object, uint32 ordering_table, uint32 shift, uint32 
                 stride = 32;
                 break;
             case 0x30:
-                flags = r_u16(primitive + 2);
+                flags = gs_tmd_half(primitive + 2);
                 if ((flags & 4) != 0)
                 {
                     slot = 67 + lighting;
@@ -12259,18 +12429,38 @@ void gs_sort_object4(uint32 object, uint32 ordering_table, uint32 shift, uint32 
                 stride = 44;
                 break;
             default:
+                if (gs_sort_model)
+                    abort();
 #ifndef NDEBUG
                 printf("non supported code %x %x\n", code, primitive);
 #endif
                 continue;
         }
-        count = r_u16(primitive);
+        count = gs_tmd_half(primitive);
+        if (gs_sort_model && (!count || count > remaining || primitive > gs_sort_model->size || count > (gs_sort_model->size - primitive) / stride))
+            abort();
         next_work = gs_primitive_handlers[slot](&gs_sort_attributes, primitive, vertices, normals, GsGetWorkBase(), count, shift, ordering_table, scratch);
         GsSetWorkBase(next_work);
-        count = r_u16(primitive);
+        count = gs_tmd_half(primitive);
         remaining -= count;
         primitive += count * stride;
     }
+}
+
+void gs_sort_object4(uint32 object, uint32 ordering_table, uint32 shift, uint32 scratch)
+{
+    gs_sort_mesh(r_u32(object), object, ordering_table, shift, scratch);
+}
+
+void gs_sort_object4_native(uint32 flags, const GsNativeModel *model, const GsNativeOT *ot, uint32 shift)
+{
+    if (!model || !model->base || !ot || !ot->org || gs_sort_model)
+        abort();
+    gs_sort_model = model;
+    gs_sort_ot = ot;
+    gs_sort_mesh(flags, 0, 0, shift, 0x1F800000);
+    gs_sort_ot = NULL;
+    gs_sort_model = NULL;
 }
 
 static MATRIX *gte_gs_light_directions;
@@ -12549,16 +12739,16 @@ sint32 GsSetView2(const GsVIEW2 *view)
     return 0;
 }
 
-static void gs_view_coordinates(uint32 view, sint32 coordinates[6])
+static void gs_view_coordinates(const uint32 *view, sint32 coordinates[6])
 {
     sint32 maximum, magnitude, value;
     uint32 index, bits = 0, shift;
-    maximum = r_s32(view);
+    maximum = (sint32)view[0];
     if (maximum < 0)
         maximum = (sint32)(0 - (uint32)maximum);
     for (index = 1; index < 6; ++index)
     {
-        magnitude = r_s32(view + index * 4);
+        magnitude = (sint32)view[index];
         if (magnitude < 0)
             magnitude = (sint32)(0 - (uint32)magnitude);
         if (magnitude > maximum)
@@ -12568,18 +12758,18 @@ static void gs_view_coordinates(uint32 view, sint32 coordinates[6])
         ++bits;
     shift = bits >= 16 ? bits - 15 : 0;
     for (index = 0; index < 6; ++index)
-        coordinates[index] = r_s32(view + index * 4) >> shift;
+        coordinates[index] = (sint32)view[index] >> shift;
 }
 
-sint32 GsSetRefView2(uint32 view)
+static sint32 gs_set_ref_view(const uint32 *view, uint32 twist, GsCoordinateRef parent, const uint32 *guest_view)
 {
     MATRIX rotation = {0}, parent_world, inverse = {0};
     VECTOR input, output;
     sint32 coordinates[6], roll, angle, sine, cosine;
-    uint32 dx, dy, dz, horizontal, length, parent;
+    uint32 dx, dy, dz, horizontal, length;
     sint16 sine_axis, cosine_axis;
     gs_state.view = gs_state.screen;
-    roll = (sint32)(0 - r_u32(view + 24));
+    roll = (sint32)(0 - twist);
     angle = roll / 360;
     cosine = rcos(angle);
     sine = rsin(angle);
@@ -12619,17 +12809,18 @@ sint32 GsSetRefView2(uint32 view)
         rotation.m[2][0] = (sint16)(0 - (uint32)sine_axis);
         MulMatrix0(&gs_state.view, &rotation, &gs_state.view);
     }
-    input.vx = (sint32)(0 - r_u32(view));
-    input.vy = (sint32)(0 - r_u32(view + 4));
-    input.vz = (sint32)(0 - r_u32(view + 8));
+    input.vx = (sint32)(0 - view[0]);
+    input.vy = (sint32)(0 - view[1]);
+    input.vz = (sint32)(0 - view[2]);
     ApplyMatrixLV(&gs_state.view, &input, &output);
     gs_state.view.t[0] = output.vx;
     gs_state.view.t[1] = output.vy;
     gs_state.view.t[2] = output.vz;
-    parent = r_u32(view + 28);
-    if (parent != 0)
+    if (guest_view)
+        parent.guest = r_u32(*guest_view + 28);
+    if (parent.native || parent.guest)
     {
-        gs_get_local_world(parent, &parent_world);
+        gs_get_local_world_ref(parent, &parent_world);
         TransposeMatrix(&parent_world, &inverse);
         input.vx = parent_world.t[0];
         input.vy = parent_world.t[1];
@@ -12643,6 +12834,37 @@ sint32 GsSetRefView2(uint32 view)
     }
     gs_state.saved_view = gs_state.view;
     return 0;
+}
+
+sint32 GsSetRefView2(uint32 view)
+{
+    uint32 coordinates[6], index;
+    for (index = 0; index < 6; ++index)
+    {
+        coordinates[index] = r_u32(view + index * 4);
+    }
+    return gs_set_ref_view(coordinates, r_u32(view + 24), (GsCoordinateRef){NULL, 0}, &view);
+}
+
+sint32 GsSetRefView2Native(const GsNativeRefView *view)
+{
+    if (!view)
+        abort();
+    return gs_set_ref_view(view->coordinates, view->roll, (GsCoordinateRef){view->super, 0}, NULL);
+}
+
+void GsGetLsNative(GsCOORDINATE2 *coordinate, MATRIX *screen)
+{
+    GsGetLw(coordinate, screen);
+    gs_compose_matrices(&gs_state.view, screen, screen);
+}
+
+void GsGetLwsNative(GsCOORDINATE2 *coordinate, MATRIX *world, MATRIX *screen)
+{
+    GsGetLw(coordinate, world);
+    if (screen != world)
+        memcpy(screen, world, sizeof(*screen));
+    gs_compose_matrices(&gs_state.view, screen, screen);
 }
 
 void GsGetLs(uint32 coordinate, MATRIX *screen)

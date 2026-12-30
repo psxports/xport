@@ -18,6 +18,8 @@ Keep one recoverable source/configuration baseline and original evidence; no per
 
 Review current C/C++, existing audits and indexed accesses first; follow [C-first review](REFACTOR_REFERENCE.md#c-first-review). Reopen MIPS only for a concrete semantic gap, contradiction or behavior change, not merely strict checking or pointer/storage migration. Mixed changes inherit the strongest applicable review; receiver/cast changes are not automatically editorial. Qualify names when historical names are unknown. Unproved lifetime, aliases, bounds, pointer domains or effects block the affected family; independent work continues.
 
+Omit redundant startup clears of .bss data in all modules. Preserve nonzero defaults, side effects and resets on reuse.
+
 ## Original bug repairs and registry
 
 Repair original bugs under the [authorization and lifecycle](REFACTOR_REFERENCE.md#repair-authorization-and-lifecycle) contract. Search and update the single `status/bugfixes.json`, including reverted entries, before behavior changes; use its [required fields](REFACTOR_REFERENCE.md#repair-registry-fields). Preserve Release guards for confirmed unsafe accesses, complete relevant originals, exact repair scope and verification limits. Never transfer original-equivalence acceptance to an intentional repair. SDK expansions retain their separate authority.

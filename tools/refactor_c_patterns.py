@@ -1,10 +1,121 @@
 """Bounded cleanup patterns; project layout facts are supplied by configuration"""
 import re
 
-from refactor_c_integer import walk, unwrap, integer
+from refactor_c_integer import HOST_TYPES, walk, unwrap, integer
+
+
+LOCAL_ABBREVIATIONS = {'sine': 's', 'cosine': 'c'}
+
+
+def shortest_integer_chain(source, targets):
+    """Track each output bit back to a source bit or a zero fill"""
+    def convert(state, target):
+        typ, bits = state
+        if typ is None:
+            # number the low bits after host-dependent extension and retain an explicit fixed-width cast
+            return target, tuple(range(target.bits))
+        fill = bits[-1] if typ.signed else None
+        return target, bits[:target.bits] + (fill,) * max(0, target.bits - typ.bits)
+
+    full = (source, tuple(range(source.bits)) if source else ())
+    paths = {full: ()}
+    for i, target in enumerate(targets):
+        full = convert(full, target)
+        for state, path in list(paths.items()):
+            result = convert(state, target)
+            candidate = path + (i,)
+            if result not in paths or len(candidate) <= len(paths[result]):
+                paths[result] = candidate
+    return paths[full]
 
 
 class CleanupPatterns:
+    def integer_round_trips(self, fn, nodes):
+        root = next(n for n in fn['inner'] if n.get('kind') == 'CompoundStmt')
+        if (nodes is not root.get('inner') or self.config.get('twos_complement') is not True
+                or not self.c_syntax_identity_function(fn)):
+            return []
+        edits, covered = [], set()
+        for outer, parents in walk(fn):
+            if outer.get('kind') != 'CStyleCastExpr' or id(outer) in covered:
+                continue
+            chain, operand = [], outer
+            while True:
+                cast = operand
+                while cast.get('kind') == 'ParenExpr':
+                    cast = cast['inner'][0]
+                if (cast.get('kind') != 'CStyleCastExpr' or cast.get('castKind') not in ('IntegralCast', 'NoOp')
+                        or not integer(cast.get('type'))):
+                    break
+                chain.append(cast)
+                covered.add(id(cast))
+                operand = cast['inner'][0]
+            if len(chain) < 2 or not self.editable(outer) or any(p.get('kind') in (
+                    'GenericSelectionExpr', 'UnaryExprOrTypeTraitExpr', 'ChooseExpr') for p in parents):
+                continue
+            value = unwrap(operand)
+            source = integer(operand.get('type'))
+            if source is None:
+                spelling = value.get('type', {}).get('qualType', '')
+                if not HOST_TYPES.fullmatch(spelling.removeprefix('const ')):
+                    continue
+            elif integer(value.get('type')) != source:
+                continue
+            if value.get('kind') == 'MemberExpr':
+                field = self.nodes.get(value.get('referencedMemberDecl'))
+                if not field or field.get('isBitfield'):
+                    continue
+            chain.reverse()
+            keep = shortest_integer_chain(source, [integer(n['type']) for n in chain])
+            if len(keep) == len(chain):
+                continue
+            prefixes = [self.data[self.span(n)[0]:self.span(n['inner'][0])[0]] for n in chain]
+            if not all(re.fullmatch(rb'\(\s*[\w ]+\s*\)\s*', p) for p in prefixes):
+                continue
+            start, end = self.span(outer)
+            left, right = self.span(operand)
+            prefix = b''.join(prefixes[i] for i in reversed(keep))
+            if not prefix and start and self.data[start-1:start] not in b' \t\r\n(,=[?:;':
+                prefix = b' '
+            for a, b, replacement in ((start, left, prefix), (right, end, b'')):
+                old = self.data[a:b]
+                if old != replacement:
+                    edits.append([a, b, replacement.decode() + '\n' * (old.count(b'\n') - replacement.count(b'\n'))])
+        return [self.group('integer_round_trip', fn, sorted(edits),
+            'Final integer type and all output bits match after truncation and sign or zero extension')] if edits else []
+
+    def local_abbreviations(self, fn, nodes):
+        root = next(n for n in fn['inner'] if n.get('kind') == 'CompoundStmt')
+        if nodes is not root.get('inner') or 'cleanup_macro_names' not in self.config:
+            return []
+        a, b = self.span(fn)
+        body = self.data[a:b]
+        if not any(name.encode() in body for name in LOCAL_ABBREVIATIONS) or not self.c_syntax_identity_function(fn):
+            return []
+        macros = set(self.config['cleanup_macro_names'])
+        items = [n for n, _ in walk(fn)]
+        edits = []
+        for old, new in LOCAL_ABBREVIATIONS.items():
+            if old in macros or new in macros or re.search(rb'\b' + new.encode() + rb'\b', body):
+                continue
+            if any(n.get('name') == new or n.get('referencedDecl', {}).get('name') == new
+                   or n.get('kind') in ('GCCAsmStmt', 'MSAsmStmt') for n in items):
+                continue
+            decls = [n for n in items if n.get('kind') == 'VarDecl' and n.get('name') == old]
+            if len(decls) != 1 or decls[0].get('storageClass') or not integer(decls[0].get('type')):
+                continue
+            decl = decls[0]
+            loc = decl.get('loc', {})
+            if 'offset' not in loc or not self.span(decl):
+                continue
+            sites = [(loc['offset'], loc['offset'] + len(old))]
+            sites.extend(self.span(n) for n in self.refs[decl['id']])
+            tokens = [(a + m.start(), a + m.end()) for m in re.finditer(rb'\b' + old.encode() + rb'\b', body)]
+            if None not in sites and sorted(sites) == tokens:
+                edits.extend([i, j, new] for i, j in sites)
+        return [self.group('local_abbreviation', fn, sorted(edits),
+            'One local integer declaration and all physical uses, without macro or name conflicts')] if edits else []
+
     def cpp_records_present(self):
         cache = self.__dict__
         if '_cpp_record_presence' not in cache:
@@ -933,7 +1044,9 @@ class CleanupPatterns:
             observations.append((self.span(self.literal_observer(cast, conditionals=True)), [list(edit)]))
         for cast,_ in walk(fn):
             if cast.get('kind')!='CStyleCastExpr' or not self.editable(cast):continue
-            source=integer(cast['inner'][0].get('type'));destination=integer(cast.get('type'))
+            # clang can place the explicit C++ conversion inside a NoOp cast
+            operand = unwrap(cast['inner'][0])
+            source=integer(operand.get('type'));destination=integer(cast.get('type'))
             if not source or not destination or destination.bits<source.bits:continue
             if promotion_only == 'same_sign':
                 if source.bits > 32 or destination.bits > 32 or source.signed != destination.signed:continue
@@ -943,7 +1056,6 @@ class CleanupPatterns:
             a,b=self.span(cast)
             if any(a<d and c<b for c,d in occupied):continue
             # an identical prvalue type needs no whole-expression range proof
-            operand = unwrap(cast['inner'][0])
             if (source == destination and operand.get('valueCategory') == 'prvalue'
                     and (operand.get('kind') == 'BinaryOperator' and operand.get('opcode') != ','
                          or operand.get('kind') == 'UnaryOperator' and operand.get('opcode') in ('+', '-', '~', '!')

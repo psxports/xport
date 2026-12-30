@@ -73,7 +73,7 @@ sint32 stream_pump(void) {return pump_result;}
 uint32 StGetNext(uint32 **data,uint32 **header)
  {*data=compressed;*header=(uint32 *)&next_header;return !ready_frame;}
 uint32 StFreeRing(uint32 *data) {assert(data==compressed);ready_frame=0;ring_status=StFREE;return 0;}
-sint32 DecDCTvlc(uint32 *data,uint32 *vlc) {assert(data==compressed);vlc[0]=1;return decode_ok ? 0 : -1;}
+sint32 mdec_vlc_decode_span(const uint32 *data,uint32 bytes,uint32 *vlc,uint32 capacity,const uint16 *table) {assert(bytes==next_header.frameSize && capacity==640*256 && !table);assert(data==compressed);vlc[0]=1;return decode_ok ? 0 : -1;}
 void DecDCTin(uint32 *vlc,sint32 mode) {assert(vlc[0]==1 && mode==3);strips=0;}
 void DecDCTout(uint32 *slice,sint32 words)
  {sint32 i;for(i=0;i<words*4;++i)((uint8 *)slice)[i]=(uint8)(strips*17+i%48);++strips;}
@@ -94,9 +94,15 @@ static sint32 custom_has_audio(void *context) {(void)context;return 1;}
                  'fmv_native_shutdown', 'fmv_native_close', 'fmv_native_open',
                  'fmv_native_pause', 'fmv_native_next', 'xport_fmv_set_backend',
                  'xport_fmv_set_native_source', 'fmv_native_source_path',
-                 'xport_fmv_open', 'xport_fmv_next', 'xport_fmv_pause', 'xport_fmv_close'):
+                 'xport_fmv_open_decoded', 'xport_fmv_open', 'xport_fmv_next', 'xport_fmv_pause', 'xport_fmv_close'):
         bodies += fixture.function(source, name)
     checks = r'''
+static uint32 transformed;
+static sint32 custom_decode(const uint32 *data,uint32 bytes,uint32 *output,uint32 capacity)
+{
+ assert(data==compressed && bytes==8 && capacity==FMV_VLC_WORDS);
+ ++transformed;output[0]=1;return decode_ok ? 0 : -1;
+}
 static void frame_ready(uint32 number)
 {
  memset(&next_header,0,sizeof(next_header));
@@ -114,10 +120,24 @@ int main(void)
 {
  uint8 rgb[32*16*3];uint32 x,y,c;XportFmvFrame frame={99,98,97};
  XportFmvBackend backend={custom_open,custom_next,custom_pause,custom_close,custom_audio,custom_has_audio};
+ {
+  static FmvBuffers custom_buffers;
+  frame_ready(1);
+  assert(xport_fmv_decode(compressed,custom_buffers.vlc,custom_buffers.slice,&next_header,0,NULL,0,rgb,custom_decode));
+  assert(transformed==1);
+  decode_ok=0;
+  assert(!xport_fmv_decode(compressed,custom_buffers.vlc,custom_buffers.slice,&next_header,0,NULL,0,rgb,custom_decode));
+  assert(transformed==2);decode_ok=1;ready_frame=0;
+ }
  cleanup_handler=old_cleanup;mount_ok=0;
  assert(xport_fmv_open("missing")==-1 && !native_source.buffers);mount_ok=1;
  read_ok=0;assert(xport_fmv_open("read-failure")==-1);restored();read_ok=1;
  player_active=1;assert(xport_fmv_open("busy")==-1);player_active=0;
+ assert(xport_fmv_open_decoded("custom-transform",custom_decode)==1 && source_decode==custom_decode);
+ frame_ready(7);transformed=0;
+ assert(xport_fmv_next(rgb,sizeof(rgb),&frame)==1 && transformed==1);
+ assert(xport_fmv_open_decoded("busy",NULL)==-1 && source_decode==custom_decode);
+ xport_fmv_close();assert(!source_decode);restored();frame.number=97;
  assert(xport_fmv_open("standard")==1 && reading);
  assert(xport_fmv_open("busy")==-1 && source_active);
  assert(!xport_fmv_set_backend(&backend,NULL));

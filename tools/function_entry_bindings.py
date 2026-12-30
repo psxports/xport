@@ -1,4 +1,4 @@
-"""Validate reviewed code entries with exact data or instruction prefixes."""
+"""Validate reviewed code entries with exact prefixes or executable continuations."""
 import hashlib
 import json
 from pathlib import Path
@@ -29,14 +29,17 @@ def reviewed_entries(root, config):
         if identity in result or destination in destinations:
             raise ValueError('Duplicate function entry binding')
         kind = row.get('kind', 'data_prefix')
-        if kind not in ('data_prefix', 'code_prefix'):
+        if kind not in ('data_prefix', 'code_prefix', 'code_suffix'):
             raise ValueError('Unsupported function entry binding kind')
         code_prefix = kind == 'code_prefix'
-        prefix = bytes.fromhex(row['prefix_code'] if code_prefix else row['prefix_data'])
+        code_suffix = kind == 'code_suffix'
+        extension = bytes.fromhex(row['suffix_code'] if code_suffix else
+                                  row['prefix_code'] if code_prefix else row['prefix_data'])
         size = row['original_size']
-        expected_entry = identity[1] - len(prefix) if code_prefix else identity[1] + len(prefix)
-        if (not prefix or len(prefix) % 4 or size <= 0 or size % 4 or
-                (not code_prefix and size <= len(prefix)) or entry != expected_entry):
+        expected_entry = (identity[1] if code_suffix else identity[1] - len(extension)
+                          if code_prefix else identity[1] + len(extension))
+        if (not extension or len(extension) % 4 or size <= 0 or size % 4 or
+                (not code_prefix and not code_suffix and size <= len(extension)) or entry != expected_entry):
             raise ValueError('Invalid reviewed prefix entry range')
         path = local(row['image_path'])
         if path not in files:
@@ -60,14 +63,15 @@ def reviewed_entries(root, config):
         else:
             raise ValueError('Unsupported entry-binding image format')
         offset = first + (entry if code_prefix else identity[1]) - load_address
-        span_size = size + len(prefix) if code_prefix else size
+        span_size = size + len(extension) if code_prefix or code_suffix else size
         if offset < first or offset + span_size > len(image):
             raise ValueError('Entry binding outside original image')
         span = image[offset:offset + span_size]
-        original = span[len(prefix):] if code_prefix else span
-        code = span if code_prefix else span[len(prefix):]
+        original = span[:size] if code_suffix else span[len(extension):] if code_prefix else span
+        code = span if code_prefix or code_suffix else span[len(extension):]
+        actual_extension = span[size:] if code_suffix else span[:len(extension)]
         if (hashlib.sha256(original).hexdigest() != row['original_sha256'] or
-                span[:len(prefix)] != prefix or
+                actual_extension != extension or
                 hashlib.sha256(code).hexdigest() != row['code_sha256']):
             raise ValueError('Changed original entry range or prefix')
         review = local(row['review']['path'])
@@ -81,10 +85,10 @@ def reviewed_entries(root, config):
     return result
 
 
-def marker_binding(root, config, image, address, original, body):
+def marker_binding(root, config, image, address, original, body, *, reviewed=None):
     from marker_names import aliases, normalize
     markers = normalize(body['markers'], aliases(root, config))
-    row = reviewed_entries(root, config).get((image, address))
+    row = (reviewed_entries(root, config) if reviewed is None else reviewed).get((image, address))
     if not row and (address, image) in markers:
         return None
     if not row or not markers:

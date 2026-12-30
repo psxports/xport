@@ -642,6 +642,11 @@ sint32 net_room_request(NET_DIRECTORY *directory, const NET_ROOM_REQUEST *reques
         {
             room_literal(&writer, ",\"ack\":");
             room_number(&writer, directory->ack);
+            if (request->recovery_epoch)
+            {
+                room_literal(&writer, ",\"recovery_epoch\":");
+                room_number(&writer, request->recovery_epoch);
+            }
         }
         else if (operation == NET_DIRECTORY_SIGNAL)
         {

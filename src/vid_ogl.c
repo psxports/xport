@@ -2214,6 +2214,18 @@ void vid_target_free(VID_TARGET *target)
     target_release(target);
 }
 
+sint32 vid_target_read_rgba(const VID_TARGET *source, uint8 *pixels, uint32 width, uint32 height)
+{
+    GLint read;
+    if (!initialized || frame_active || !source || source->released || !source->ready || !pixels || source->texture->format != VID_RGBA8 || source->texture->cube || source->texture->array || width != source->texture->width || height != source->texture->height)
+        return 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, source->framebuffer);
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+    return vid_render_status();
+}
+
 sint32 vid_target_copy(VID_TARGET *destination, const VID_TARGET *source)
 {
     GLint previous_read, previous_draw;

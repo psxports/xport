@@ -14,7 +14,7 @@ import sqlite3
 import subprocess
 import time
 
-PARSER_VERSION='c-cpp-source-index-v13'
+PARSER_VERSION='c-cpp-source-index-v14'
 CODE_EXTENSIONS=('.c','.cpp')
 HEADER_EXTENSIONS=('.h','.hpp')
 SOURCE_EXTENSIONS=CODE_EXTENSIONS+HEADER_EXTENSIONS
@@ -46,7 +46,7 @@ def source_inventory(root):
     return sorted(paths,key=lambda path:source_relative(root,path))
 
 
-def mask_c(text):
+def mask_c(text, *, directives=True):
     """Preserve offsets/newlines while hiding comments, literals and directives"""
     out=list(text);i=0;state='code'
     while i<len(text):
@@ -70,7 +70,7 @@ def mask_c(text):
     # Preprocessor directives are not C declarations; blank continuations too
     lines=''.join(out).splitlines(True);offset=0;continued=False
     for line in lines:
-        directive=continued or line.lstrip().startswith('#')
+        directive=directives and (continued or line.lstrip().startswith('#'))
         continued=directive and line.rstrip('\r\n').rstrip().endswith('\\')
         if directive:
             for j,ch in enumerate(line):
@@ -218,8 +218,42 @@ def header_functions(text,path):
     return sorted(result,key=lambda item:item['start'])
 
 
+def statement_macro_functions(text,path):
+    """index complete marked caller-side operations without inventing C frames"""
+    pattern=r'(?m)^[ \t]*#[ \t]*define[ \t]+(sub_[0-9A-Fa-f]{8})\(([^)\r\n]*)\)'
+    if not re.search(pattern,text):return []
+    visible=mask_c(text,directives=False);result=[]
+    for head in re.finditer(pattern,visible):
+        parameters=head.group(2).strip()
+        if parameters and not re.fullmatch(r'[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*',parameters):continue
+        end=head.start()
+        for line in text[head.start():].splitlines(True):
+            end+=len(line)
+            if not line.rstrip('\r\n').endswith('\\'):break
+        physical=text[head.start():end]
+        logical=re.sub(r'\\\r?\n','',text[head.end():end])
+        masked=mask_c(logical,directives=False)
+        opening=re.match(r'\s*do\s*\{',masked)
+        if not opening or '#' in masked:continue
+        try:closing=matching(masked,opening.end()-1)
+        except ValueError:continue
+        if not re.fullmatch(r'\s*while\s*\(\s*0\s*\)\s*;?\s*',masked[closing+1:]):continue
+        markers=[]
+        for marker in re.finditer(r'\bFUNCTION_MARKER\s*\(\s*0x([0-9A-Fa-f]{8})u?\s*,\s*"([^"\r\n]+)"',logical):
+            if masked[marker.start():marker.start()+15]!='FUNCTION_MARKER':continue
+            markers.append((int(marker.group(1),16),marker.group(2)))
+        if len(markers)!=1 or markers[0][0]!=int(head.group(1)[4:],16):continue
+        result.append(dict(path=path,name=head.group(1),kind='statement_macro',
+            start=head.start(),end=end,start_line=line_number(text,head.start()),
+            end_line=line_number(text,end-1),sha256=sha(physical.encode()),
+            identifiers=sorted(set(IDENT.findall(masked))|{head.group(1)}),
+            markers=markers,originals=[]))
+    return result
+
+
 def source_functions(text,path):
-    return header_functions(text,path) if Path(path).suffix.lower() in HEADER_EXTENSIONS else functions(text,path)
+    if Path(path).suffix.lower() not in HEADER_EXTENSIONS:return functions(text,path)
+    return sorted(header_functions(text,path)+statement_macro_functions(text,path),key=lambda item:item['start'])
 
 
 def declaration_names(snippet,kind_hint=None):

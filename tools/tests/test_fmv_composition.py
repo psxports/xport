@@ -8,7 +8,7 @@ class FmvCompositionTests(unittest.TestCase):
 
     def test_composed_and_legacy_frames_keep_one_player_owner(self):
         source=(ROOT/'src/xport_fmv.c').read_text()
-        entry=fixture.function(source,'xport_fmv_play_configured')
+        entry=fixture.function(source,'xport_fmv_play_decoded')
         start=entry.index('            if (!skipped && !failed && progress == 1)')
         end=entry.index('            else if (!skipped && progress == 2)',start)
         branch=entry[start:end]
@@ -21,12 +21,13 @@ class FmvCompositionTests(unittest.TestCase):
 #define FMV_MAX_HEIGHT 256
 static struct { uint8 rgb[32*16*3];uint32 vlc[1],slice[1]; } storage;
 static struct { void *buffers;sint32 decoded; } fmv;
+static sint32 (*decode)(const uint32 *,uint32,uint32 *,uint32);
 static sint32 from_source,compose_result,decode_ok,composes,uploads,clears,dispwrites,masks,frees;
 static sint32 fmv_uses_source(void) {return from_source;}
 uint64 xport_timer_get(void) {return 12345;}
 static void fmv_clear_pages(uint32 w,uint32 h,uint32 stride) {++clears;}
 static sint32 fmv_upload_rgb(const XportFmvFrame *f,sint32 page,const XportFmvPresentation *p,uint32 stride) {++uploads;return 1;}
-static sint32 xport_fmv_decode(uint32 *src,uint32 *vlc,uint32 *slice,const StHEADER *h,sint32 page,const XportFmvPresentation *p,uint32 stride,uint8 *rgb) {
+static sint32 xport_fmv_decode(uint32 *src,uint32 *vlc,uint32 *slice,const StHEADER *h,sint32 page,const XportFmvPresentation *p,uint32 stride,uint8 *rgb,sint32 (*decode)(const uint32 *,uint32,uint32 *,uint32)) {
  if(rgb){assert(!p && !stride);memset(rgb,0x55,32*16*3);}else ++uploads;return decode_ok;
 }
 uint32 StFreeRing(uint32 *p) {++frees;return 0;}

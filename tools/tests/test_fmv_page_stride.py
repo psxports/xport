@@ -65,7 +65,7 @@ int main(void) {
 
     def test_legacy_forwarding_and_interruption_results(self):
         source = (ROOT / 'src/xport_fmv.c').read_text()
-        entry = fixture.function(source, 'xport_fmv_play_configured')
+        entry = fixture.function(source, 'xport_fmv_play_decoded')
         begin = entry.index('    if (interrupted_buttons)\n', entry.index('    fmv_close();'))
         result = entry[begin:entry.rindex('}')]
         prefix = r'''
@@ -97,7 +97,7 @@ int main(void) {
 
     def test_post_presentation_input_and_volume_policy(self):
         source = (ROOT / 'src/xport_fmv.c').read_text()
-        entry = fixture.function(source, 'xport_fmv_play_configured')
+        entry = fixture.function(source, 'xport_fmv_play_decoded')
         start = entry.index('        if (!failed && !skipped && skip_after_present && presented)')
         stop = entry.index('#if !defined(AP_WEB)', start)
         post = entry[start:stop]
