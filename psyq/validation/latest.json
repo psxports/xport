@@ -1,0 +1,27 @@
+{
+  "schema": "xport-psyq-validation-selection-v1",
+  "run": "validation-v3",
+  "catalog": "../catalog.sqlite",
+  "catalog_sha256": "91d19b491790bbfedd092bf28e9304ac48c52344ce9300c41baea1cc7b857b9c",
+  "artifacts": {
+    "comparison-v3.json": "6a0013ad7ec36180591264991a4d6dad5ab4d7e46c52ddd67551f13dfbb5af1c",
+    "catalog-build-v2.json": "193bfec0fca1ed85b3586885d48782cc3935da4031fd71bd0cd981bcdd599f92",
+    "tests-v2.json": "f1f207a86b9faf6b31d98fad4c0f6f1959ee7b41a870f43ca6bf26c88ae218ab",
+    "tests-v2.txt": "bc41f1bccd2f0f93d01a6e6151fcae2b2a41cb8bf771d067e56709c67e0bcd53",
+    "discrepancies-v3.json": "0b53db055d5a61c806eb74fc81968e356a60f077ce8d8d4aa182c423b8ecffbc",
+    "ghidra-reference/manifest.json": "ceecc21e642aa0b35ba0a9b3867e258d5b2bcd30e027fcefd3d950f7689435f3"
+  },
+  "report": "../../docs/PSYQ_ANALYZER_VALIDATION.md",
+  "report_sha256": "c5f56da6586aeca735e91f45b2e94683d5a995499c50ea5e68dcd9e6657eece2",
+  "supersedes": [
+    "development-v1",
+    "development-v2",
+    "development-v3",
+    "development-v4",
+    "development-v5",
+    "expanded-sdk-check",
+    "expanded-sdk-v2",
+    "validation-v1",
+    "validation-v2"
+  ]
+}

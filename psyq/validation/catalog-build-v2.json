@@ -1,0 +1,137 @@
+{
+  "catalog_sha256": "91d19b491790bbfedd092bf28e9304ac48c52344ce9300c41baea1cc7b857b9c",
+  "sources_sha256": "110643a6fcf49d545075da978737fc0d4c53c60861f96ffe804ac60af56cdd6f",
+  "sources": 16,
+  "versions": 13,
+  "headers": 1371,
+  "binary_files": 698,
+  "preserved_bytes": 61895534,
+  "summary": {
+    "schema": 2,
+    "versions": [
+      {
+        "version": "2.0",
+        "files": 9,
+        "objects": 232,
+        "coff": 0,
+        "issues": 0
+      },
+      {
+        "version": "2.6",
+        "files": 15,
+        "objects": 484,
+        "coff": 0,
+        "issues": 0
+      },
+      {
+        "version": "3.0",
+        "files": 44,
+        "objects": 1066,
+        "coff": 0,
+        "issues": 0
+      },
+      {
+        "version": "3.3",
+        "files": 42,
+        "objects": 1564,
+        "coff": 0,
+        "issues": 0
+      },
+      {
+        "version": "3.5",
+        "files": 44,
+        "objects": 1742,
+        "coff": 0,
+        "issues": 0
+      },
+      {
+        "version": "3.6",
+        "files": 54,
+        "objects": 2094,
+        "coff": 0,
+        "issues": 4
+      },
+      {
+        "version": "3.6",
+        "files": 27,
+        "objects": 1047,
+        "coff": 0,
+        "issues": 2
+      },
+      {
+        "version": "4.0",
+        "files": 46,
+        "objects": 1263,
+        "coff": 1121,
+        "issues": 0
+      },
+      {
+        "version": "4.1",
+        "files": 70,
+        "objects": 2728,
+        "coff": 1215,
+        "issues": 0
+      },
+      {
+        "version": "4.3",
+        "files": 48,
+        "objects": 1701,
+        "coff": 1536,
+        "issues": 0
+      },
+      {
+        "version": "4.4",
+        "files": 78,
+        "objects": 3590,
+        "coff": 1164,
+        "issues": 0
+      },
+      {
+        "version": "4.4",
+        "files": 33,
+        "objects": 1894,
+        "coff": 0,
+        "issues": 0
+      },
+      {
+        "version": "4.5",
+        "files": 29,
+        "objects": 1800,
+        "coff": 0,
+        "issues": 0
+      },
+      {
+        "version": "4.6",
+        "files": 82,
+        "objects": 4446,
+        "coff": 1590,
+        "issues": 0
+      },
+      {
+        "version": "4.6",
+        "files": 30,
+        "objects": 2223,
+        "coff": 0,
+        "issues": 0
+      },
+      {
+        "version": "4.7",
+        "files": 31,
+        "objects": 2230,
+        "coff": 0,
+        "issues": 0
+      }
+    ],
+    "inventory_complete": false,
+    "objects": 30104,
+    "unique_signatures": 4727,
+    "symbol_signatures": 55055,
+    "unique_symbol_signatures": 9002,
+    "equivalent_coff": 5855,
+    "issues": 6,
+    "unique_rejected_inputs": 2
+  },
+  "tool_tests_sha256": "f1f207a86b9faf6b31d98fad4c0f6f1959ee7b41a870f43ca6bf26c88ae218ab",
+  "tests": "tests-v2.json",
+  "supersedes": "catalog-build.json"
+}

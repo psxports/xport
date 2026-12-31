@@ -1,5 +1,7 @@
 # Optional networking
 
+Use [online](ONLINE.md) for the complete game integration and [service operations](NETWORK_DEPLOY.md) for STUN, TURN and publishing.
+
 `src/net.h` is the C interface. `src/net.c` owns WebRTC connections; `src/net_directory.c` owns asynchronous directory requests; `src/net_lan.c` owns native LAN discovery/bootstrap. These require `USE_NET=1`. The optional session layer handles lobby and authority bookkeeping. Only the application advances the simulation.
 
 ## Shared multiplayer sessions

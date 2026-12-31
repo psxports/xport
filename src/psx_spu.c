@@ -1424,7 +1424,8 @@ static void spu_init(void)
 {
     uint32 voice;
     xa_remainder_ready = 0;
-    memset(&spu, 0, sizeof(spu));
+    /* retain sample RAM across SDK initialization */
+    memset((uint8 *)&spu + offsetof(SPU_STATE, voices), 0, sizeof(spu) - offsetof(SPU_STATE, voices));
     for (voice = 0; voice < SPU_VOICE_COUNT; ++voice)
         spu.sample_notes[voice] = SPU_INITIAL_SAMPLE_NOTE;
     spu.master_left = 0x3fff;
@@ -4028,6 +4029,9 @@ void SpuInit(void)
     xport_audio_unlock();
 #if defined(XPORT_NATIVE_VM) && XPORT_NATIVE_VM
     spu_init_psyq_native();
+#else
+    if (!spu_upload(0x1000u, spu_silent_sample, sizeof(spu_silent_sample)))
+        abort();
 #endif
     xport_audio_init();
 }

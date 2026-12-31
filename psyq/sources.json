@@ -1,0 +1,133 @@
+{
+  "schema": "xport-psyq-store-v1",
+  "sources": [
+    {
+      "version": "2.0",
+      "source_id": "archive-org",
+      "directory": "2.0/sources/archive-org/sdk",
+      "files": 39,
+      "manifest": "2.0/sources/archive-org/manifest.json",
+      "manifest_sha256": "08b0d34077654718dff198dd621e74971fdeb6f524bc3f8a4dd0d50aba304746"
+    },
+    {
+      "version": "2.6",
+      "source_id": "archive-org",
+      "directory": "2.6/sources/archive-org/sdk",
+      "files": 94,
+      "manifest": "2.6/sources/archive-org/manifest.json",
+      "manifest_sha256": "ee23ea40f2625e38a365ece19ac9b2dd184656499de025bb97da2edc2bd84adc"
+    },
+    {
+      "version": "3.0",
+      "source_id": "archive-org",
+      "directory": "3.0/sources/archive-org/sdk",
+      "files": 118,
+      "manifest": "3.0/sources/archive-org/manifest.json",
+      "manifest_sha256": "b35b98922cb2507da5cd788d4ec1430025819dc24cd144ac7ca492f723217d3f"
+    },
+    {
+      "version": "3.3",
+      "source_id": "archive-org",
+      "directory": "3.3/sources/archive-org/sdk",
+      "files": 122,
+      "manifest": "3.3/sources/archive-org/manifest.json",
+      "manifest_sha256": "e27fc32f387df427557bd616ca8d841349c6f28a17b14c20ee3d75934c6eaa44"
+    },
+    {
+      "version": "3.5",
+      "source_id": "archive-org",
+      "directory": "3.5/sources/archive-org/sdk",
+      "files": 129,
+      "manifest": "3.5/sources/archive-org/manifest.json",
+      "manifest_sha256": "f5ff5b3770c9acb3842648503975719c0aa20340d8508e5deae75a9bbea47f6a"
+    },
+    {
+      "version": "3.6",
+      "source_id": "archive-org",
+      "directory": "3.6/sources/archive-org/sdk",
+      "files": 140,
+      "manifest": "3.6/sources/archive-org/manifest.json",
+      "manifest_sha256": "767c9e13e247796e36c684750a8a542a85f2263c57a8a8a82871722c727a9a27"
+    },
+    {
+      "version": "3.6",
+      "source_id": "original",
+      "directory": "3.6/sources/original/sdk",
+      "files": 70,
+      "manifest": "3.6/sources/original/manifest.json",
+      "manifest_sha256": "d07bdb8356298b5455ffc51d11f95ff19fbd8cd0128720de2c7ef6b4c8080a5d"
+    },
+    {
+      "version": "4.0",
+      "source_id": "archive-org",
+      "directory": "4.0/sources/archive-org/sdk",
+      "files": 144,
+      "manifest": "4.0/sources/archive-org/manifest.json",
+      "manifest_sha256": "0f41ca44c57d25ab9955032a37de5a9fbe5111f2f055acc2e6583a515e714338"
+    },
+    {
+      "version": "4.1",
+      "source_id": "archive-org",
+      "directory": "4.1/sources/archive-org/sdk",
+      "files": 217,
+      "manifest": "4.1/sources/archive-org/manifest.json",
+      "manifest_sha256": "4b7ee542d0f1a2461df8252b60fe9fc3cab612f5dee8c656c97f24806ea201c1"
+    },
+    {
+      "version": "4.3",
+      "source_id": "original",
+      "directory": "4.3/sources/original/sdk",
+      "files": 150,
+      "manifest": "4.3/sources/original/manifest.json",
+      "manifest_sha256": "95cd75e0e49a5a52f051e7a7576293bdcef476dc6d293da8d4c609da086a72ce"
+    },
+    {
+      "version": "4.4",
+      "source_id": "archive-org",
+      "directory": "4.4/sources/archive-org/sdk",
+      "files": 243,
+      "manifest": "4.4/sources/archive-org/manifest.json",
+      "manifest_sha256": "223be8240b232f98a0cf7d05bcbe671a372bc96ce2e28de4817ebc4b5a31684c"
+    },
+    {
+      "version": "4.4",
+      "source_id": "original",
+      "directory": "4.4/sources/original/sdk",
+      "files": 90,
+      "manifest": "4.4/sources/original/manifest.json",
+      "manifest_sha256": "5295d3e3007ab59f7bac6375ed8f34ca80216c5bd82cc1136f36c2e860c1ae90"
+    },
+    {
+      "version": "4.5",
+      "source_id": "original",
+      "directory": "4.5/sources/original/sdk",
+      "files": 84,
+      "manifest": "4.5/sources/original/manifest.json",
+      "manifest_sha256": "32e169e7f305bededc231c8aebe1dc3a54d4d3e421fa2a6ff4135fbfa815e3b0"
+    },
+    {
+      "version": "4.6",
+      "source_id": "archive-org",
+      "directory": "4.6/sources/archive-org/sdk",
+      "files": 252,
+      "manifest": "4.6/sources/archive-org/manifest.json",
+      "manifest_sha256": "a6fffda8f961b41eac9a7d27ce18aad1588b82246bbee3acb339e73e27da678d"
+    },
+    {
+      "version": "4.6",
+      "source_id": "arthus",
+      "directory": "4.6/sources/arthus/sdk",
+      "files": 85,
+      "manifest": "4.6/sources/arthus/manifest.json",
+      "manifest_sha256": "0fd2c5d60a30f61c1aa43541c563bc64cf982e2517b339a5c0f4d4a847fb9311"
+    },
+    {
+      "version": "4.7",
+      "source_id": "arthus",
+      "directory": "4.7/sources/arthus/sdk",
+      "files": 92,
+      "manifest": "4.7/sources/arthus/manifest.json",
+      "manifest_sha256": "31979b77dd1c7060f0c0e187e3a1e070d0e4058388b4c410575e26e1e3a5e2b3"
+    }
+  ]
+}

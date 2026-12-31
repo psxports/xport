@@ -35,6 +35,8 @@ This is mandatory for every enhanced game, including its OG mode:
 
 Implementation details and phase calculation belong to [ENHANCE_REFERENCE section 5](ENHANCE_REFERENCE.md#5-add-frame-interpolation-and-separate-logic-ticks-from-rendering). Verify zero/one/multiple due steps, repeated OG frames, distinct intermediate HD poses, unchanged state on redraw, an injected stall, near-budget load and pause/mode/scene resets. Check OG and HD separately; equal game speed must not depend on presentation rate.
 
+For responsive local mouse control, [preview pending motion](LIBRARY_SYSTEM.md#mouse-preview) at presentation rate, even between logic ticks. Rebuild a camera, map pan or cursor from its latest committed position plus the pending delta on each redraw. Only the next logic sample consumes that delta.
+
 Use [shared flare resolve](VID.md#shared-flare-resolve) and its [integration contract](ENHANCE_REFERENCE.md#shared-lens-flares).
 
 ## Verification and repair

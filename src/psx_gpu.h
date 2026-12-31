@@ -38,6 +38,7 @@ extern "C"
 
     extern GpuGraphControl gpu_graph_control;
 
+    uint32 gpu_psyq_display_origin_x(uint32 environment, uint32 graph_type_address, uint32 reverse_address);
     void _ctl(uint32 command);
     uint32 _getctl(uint32 command);
     uint32 _status(void);

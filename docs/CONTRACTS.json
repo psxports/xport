@@ -6,6 +6,7 @@
     "docs/DECOMP.md": 10000,
     "docs/REFACTOR.md": 10000,
     "docs/ENHANCE.md": 9000,
+    "docs/ONLINE.md": 9000,
     "docs/LIBRARY.md": 4000,
     "docs/CONTEXT.md": 6000,
     "docs/HOST_TOOLS.md": 5000,
@@ -24,6 +25,9 @@
     },
     "enhance": {
       "document": "docs/ENHANCE.md"
+    },
+    "online": {
+      "document": "docs/ONLINE.md"
     }
   },
   "rule_owners": {
@@ -33,7 +37,9 @@
     "host_discovery_auth": "docs/HOST_TOOLS.md",
     "decomp_lifecycle": "docs/DECOMP.md",
     "refactor_lifecycle": "docs/REFACTOR.md",
-    "enhance_lifecycle": "docs/ENHANCE.md"
+    "enhance_lifecycle": "docs/ENHANCE.md",
+    "online_lifecycle": "docs/ONLINE.md",
+    "network_deployment": "docs/NETWORK_DEPLOY.md"
   },
   "retired_tools": [
     "cross_project_acceptance.py",

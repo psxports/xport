@@ -27,7 +27,8 @@ Agent commands create/reuse one covering goal and execute the entire authorized 
 - startup FULL_NAME SHORT_NAME -> [STARTUP.md](docs/STARTUP.md)
 - decomp or original game-code repair -> [DECOMP.md](docs/DECOMP.md); full accepted static inventory, decomp: n% title
 - refactor -> [REFACTOR.md](docs/REFACTOR.md); verify explicit human main-functionality coverage and migration authorization before ownership changes
-- enhance -> [ENHANCE.md](docs/ENHANCE.md); numbered plan and enhance: n% from completed items
+- enhance -> [ENHANCE.md](docs/ENHANCE.md); enhance: n%
+- online -> [ONLINE.md](docs/ONLINE.md); multiplayer, online: n%
 - Shared runtime/API work -> [LIBRARY.md](docs/LIBRARY.md), then only the affected subsystem section
 - Renderer API -> [VID.md](docs/VID.md); Web packaging -> [WEB.md](docs/WEB.md); movies -> [FMV.md](docs/FMV.md)
 - Native architecture/XCRT -> [PLATFORMS.md](docs/PLATFORMS.md)

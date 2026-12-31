@@ -1,0 +1,19 @@
+{
+  "tests": 36,
+  "success": true,
+  "failures": 0,
+  "errors": 0,
+  "source_hashes": {
+    "psyq_catalog.py": "d25f6b7c217af9a0777419256e2fdb02c31c68e0f7193d3801ff67470579cf16",
+    "psyq_analyzer.py": "f536d190297095559f464cac835ffe59b221f64bdb3432bbdfeb12e3183110af",
+    "psyq_benchmark.py": "e73f637dad4d9bcf4a540411a3472779187613ba6f2a6fdd1194b22d984f4bf1",
+    "psyq_fetch.py": "6e4575e99e4ba800a2f08af1a670657be0f1b9fd0ffd0cc4ca52418c7d0a3603",
+    "psyq_store.py": "eeea1314d81a2bec60d67c05518d2074a39839a98394632d7c4e1832dbd36852",
+    "psyq_project.py": "58755dc3ec4e9b15041d8dc0d2fa613dea640e41a7e46277597cb4c7f788384b",
+    "psyq_sdk_symbols.py": "507c0cbf3165f6e0e8b758b77254a300351dd6522c393675b4a9558854f954d3",
+    "startup.py": "caa925b7ef28aca49d510e9db1b36ec6baad980f7b9374f2ab9a0dbb28c7f3a8",
+    "tests/test_psyq_analyzer.py": "75dfc432967e1fbe7bda4b1d50cd658aecc250ba917e68e53235821fc8a3660f",
+    "tests/test_psyq_image_identity.py": "b8082e381f3963800279ca8a30891a9b0202e00f601e67aba03533d76ad33d49"
+  },
+  "log_sha256": "bc41f1bccd2f0f93d01a6e6151fcae2b2a41cb8bf771d067e56709c67e0bcd53"
+}

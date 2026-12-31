@@ -22,30 +22,58 @@ EM_JS(sint32, video_open, (const char *path), {
 EM_JS(sint32, video_next, (uint8 *rgb, uint32 capacity, XportFmvFrame *frame), {
     if (!Module.xportVideoNext) return -1;
     if (Module.xportVideoOpenStatus !== 1) return Module.xportVideoOpenStatus || 0;
-    const result = Module.xportVideoNext(HEAPU8.subarray(rgb, rgb + capacity));
-    if (result.status === 1) {
-        HEAPU32[frame >> 2] = result.width;
-        HEAPU32[(frame >> 2) + 1] = result.height;
-        HEAPU32[(frame >> 2) + 2] = result.number;
+    try {
+        const result = Module.xportVideoNext(HEAPU8.subarray(rgb, rgb + capacity));
+        if (result.status === 1) {
+            HEAPU32[frame >> 2] = result.width;
+            HEAPU32[(frame >> 2) + 1] = result.height;
+            HEAPU32[(frame >> 2) + 2] = result.number;
+        }
+        return result.status;
+    } catch (error) {
+        Module.xportVideoOpenStatus = -1;
+        console.error('Movie frame delivery: ' + error.message);
+        return -1;
     }
-    return result.status;
 });
 
 EM_JS(void, video_pause, (sint32 paused), {
-    if (Module.xportVideoPause) Module.xportVideoPause(paused !== 0);
+    try {
+        if (Module.xportVideoPause) Module.xportVideoPause(paused !== 0);
+    } catch (error) {
+        Module.xportVideoOpenStatus = -1;
+        console.error('Movie pause: ' + error.message);
+    }
 });
 
 EM_JS(void, video_close, (void), {
     Module.xportVideoBridgeGeneration = (Module.xportVideoBridgeGeneration || 0) + 1;
     Module.xportVideoOpenStatus = -1;
-    if (Module.xportVideoClose) Module.xportVideoClose();
+    try {
+        if (Module.xportVideoClose) Module.xportVideoClose();
+    } catch (error) {
+        console.error('Movie close: ' + error.message);
+    }
 });
 
 EM_JS(uint32, video_pcm, (sint16 *output, uint32 count), {
-    return Module.xportVideoReadPcm ? Module.xportVideoReadPcm(HEAP16.subarray(output >> 1, (output >> 1) + count * 2), count) : 0;
+    if (Module.xportVideoOpenStatus < 0) return 0;
+    try {
+        return Module.xportVideoReadPcm ? Module.xportVideoReadPcm(HEAP16.subarray(output >> 1, (output >> 1) + count * 2), count) : 0;
+    } catch (error) {
+        Module.xportVideoOpenStatus = -1;
+        console.error('Movie PCM delivery: ' + error.message);
+        return 0;
+    }
 });
 EM_JS(sint32, video_has_audio, (), {
-    return Module.xportVideoHasAudio && Module.xportVideoHasAudio() ? 1 : 0;
+    try {
+        return Module.xportVideoHasAudio && Module.xportVideoHasAudio() ? 1 : 0;
+    } catch (error) {
+        Module.xportVideoOpenStatus = -1;
+        console.error('Movie audio state: ' + error.message);
+        return 0;
+    }
 });
 // clang-format on
 

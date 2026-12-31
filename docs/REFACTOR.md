@@ -61,7 +61,7 @@ Use `X refactor index` (`index_access.py` parameters); new inventories start wit
 
 ## Progress
 
-After each batch report change, verification, then **23% — F723 / R11197 / P286 / S0**. Keep current F/R/P/S counts even if percent is unchanged; no index refresh solely for reporting.
+Group related F/R/P work in large batches. Track each batch. Briefly report changes, checks and counts only when the rounded overall % changes. **23% — F723 / R11197 / P286 / S0**. No reporting-only reindex.
 
 Use one fixed archive/scope for both trees. F=address-derived definitions; R=scalar sites; P=`psx_addr`/`xport_guest_ptr`/`xport_guest_cptr`; S=direct PS1 `SCRATCHPAD`, excluding unevaluated operands/declarations/native `geometry_workspace.scratch`. Percent=round(100*(1-(F+R+P+S)/(F0+R0+P0+S0))), unclamped; zero baseline is unavailable. Use returned counts/`chat_title` when rounded percent changes; title contains only integer percent. These are lexical counts, not alias/ownership/readability/effort/runtime proof. [Accounting details](REFACTOR_REFERENCE.md#progress-accounting); terminal audit remains mandatory.
 

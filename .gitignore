@@ -1,2 +1,38 @@
+# local workspace and caches
 /_build/
 /.cursor/
+/.codex/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+/src/platform/cloudflare/.wrangler/
+
+# downloaded PsyQ versions and generated catalogs
+/psyq/[0-9]*.[0-9]*/
+/psyq/catalog*.sqlite*
+/psyq/validation/catalog-build.json
+/psyq/validation/comparison.json
+/psyq/validation/final-audit.json
+/psyq/validation/tests.json
+/psyq/validation/tests.txt
+/psyq/validation/ghidra-reference/*
+!/psyq/validation/ghidra-reference/manifest.json
+
+# external toolchains, binaries and dependencies
+/tools/cbmc-[0-9]*/
+/tools/deps/
+/tools/emsdk/
+/tools/ffmpeg/
+/tools/github-cli/
+/tools/runtime/
+/tools/adpcm-xq/.build.json
+/tools/adpcm-xq/adpcm-xq.exe
+
+# emulator checkout, dependencies and distribution
+/tools/duckstation/source/
+/tools/duckstation/dependencies/
+/tools/duckstation/distribution/
+
+# local tests and fixtures
+/tools/tests/
+/tools/test_*.py

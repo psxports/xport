@@ -1,0 +1,4427 @@
+[
+  {
+    "project": "FightingForce",
+    "image": "GAME.EXE",
+    "address": 2147881248,
+    "address_hex": "0x80061120",
+    "ghidra_names": [
+      "SpuInit",
+      "SsUtReverbOff"
+    ],
+    "analyzer_status": null,
+    "matching_symbol_rejections": [
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 6724,
+        "object_id": 2489,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              17
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 6789,
+        "object_id": 2499,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 8388,
+        "object_id": 3271,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              17
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 8453,
+        "object_id": 3281,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 10110,
+        "object_id": 4138,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 10173,
+        "object_id": 4151,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 11831,
+        "object_id": 5009,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 11894,
+        "object_id": 5022,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 13678,
+        "object_id": 5980,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 13773,
+        "object_id": 6027,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 15598,
+        "object_id": 7027,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 15693,
+        "object_id": 7074,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 17518,
+        "object_id": 8074,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 17613,
+        "object_id": 8121,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 19819,
+        "object_id": 9318,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 19915,
+        "object_id": 9365,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 22932,
+        "object_id": 10681,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 23077,
+        "object_id": 10730,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 25483,
+        "object_id": 12045,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 25593,
+        "object_id": 12094,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 29165,
+        "object_id": 13743,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 29313,
+        "object_id": 13793,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 33021,
+        "object_id": 15536,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 33171,
+        "object_id": 15586,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 36112,
+        "object_id": 17331,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 36223,
+        "object_id": 17381,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 39061,
+        "object_id": 19126,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 39172,
+        "object_id": 19176,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 42302,
+        "object_id": 21023,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 42413,
+        "object_id": 21073,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 46056,
+        "object_id": 23230,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 46215,
+        "object_id": 23294,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 49062,
+        "object_id": 25453,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 49171,
+        "object_id": 25517,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 51908,
+        "object_id": 27676,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 52017,
+        "object_id": 27740,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 54772,
+        "object_id": 29905,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147973868,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 54881,
+        "object_id": 29969,
+        "address": 2147881248,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147965472,
+            "expected": 2147968908,
+            "status": "conflict"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "project": "FightingForce",
+    "image": "GAME.EXE",
+    "address": 2147929604,
+    "address_hex": "0x8006CE04",
+    "ghidra_names": [
+      "stup0"
+    ],
+    "analyzer_status": null,
+    "matching_symbol_rejections": [
+      {
+        "symbol": "stup0",
+        "signature_id": 1112,
+        "object_id": 233,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 2394,
+        "object_id": 717,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 3809,
+        "object_id": 1250,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 5224,
+        "object_id": 1783,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 6888,
+        "object_id": 2565,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 8552,
+        "object_id": 3347,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 10273,
+        "object_id": 4218,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 11994,
+        "object_id": 5089,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 13914,
+        "object_id": 6136,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 15834,
+        "object_id": 7183,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 17754,
+        "object_id": 8230,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 20086,
+        "object_id": 9493,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 23343,
+        "object_id": 10857,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 25750,
+        "object_id": 12221,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 29579,
+        "object_id": 13922,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 33498,
+        "object_id": 15717,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 36441,
+        "object_id": 17512,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 39678,
+        "object_id": 19406,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 42581,
+        "object_id": 21206,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 46497,
+        "object_id": 23429,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 49343,
+        "object_id": 25652,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "stup0",
+        "signature_id": 52189,
+        "object_id": 27875,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "project": "FightingForce",
+    "image": "GAME.EXE",
+    "address": 2147929436,
+    "address_hex": "0x8006CD5C",
+    "ghidra_names": [
+      "__main"
+    ],
+    "analyzer_status": "candidate",
+    "matching_symbol_rejections": [
+      {
+        "symbol": "__main",
+        "signature_id": 1112,
+        "object_id": 233,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 2394,
+        "object_id": 717,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 3809,
+        "object_id": 1250,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 5224,
+        "object_id": 1783,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 6888,
+        "object_id": 2565,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 8552,
+        "object_id": 3347,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 10273,
+        "object_id": 4218,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 11994,
+        "object_id": 5089,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 13914,
+        "object_id": 6136,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 15834,
+        "object_id": 7183,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 17754,
+        "object_id": 8230,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 20086,
+        "object_id": 9493,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 23343,
+        "object_id": 10857,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 25750,
+        "object_id": 12221,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 29579,
+        "object_id": 13922,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 33498,
+        "object_id": 15717,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 36441,
+        "object_id": 17512,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 39678,
+        "object_id": 19406,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 42581,
+        "object_id": 21206,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 46497,
+        "object_id": 23429,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 49343,
+        "object_id": 25652,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "__main",
+        "signature_id": 52189,
+        "object_id": 27875,
+        "address": 2147929436,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 132,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          },
+          {
+            "offset": 160,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                4,
+                10252
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "actual": 2148089776,
+            "expected": 2148089664,
+            "status": "conflict"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "project": "Tekken 3",
+    "image": "SLUS_004.02",
+    "address": 2147792752,
+    "address_hex": "0x8004B770",
+    "ghidra_names": [
+      "SpuInit",
+      "SsUtReverbOff"
+    ],
+    "analyzer_status": null,
+    "matching_symbol_rejections": [
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 6724,
+        "object_id": 2489,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              17
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 6789,
+        "object_id": 2499,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 8388,
+        "object_id": 3271,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              17
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 8453,
+        "object_id": 3281,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 10110,
+        "object_id": 4138,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 10173,
+        "object_id": 4151,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 11831,
+        "object_id": 5009,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 11894,
+        "object_id": 5022,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 13678,
+        "object_id": 5980,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 13773,
+        "object_id": 6027,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 15598,
+        "object_id": 7027,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 15693,
+        "object_id": 7074,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 17518,
+        "object_id": 8074,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 17613,
+        "object_id": 8121,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 19819,
+        "object_id": 9318,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 19915,
+        "object_id": 9365,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 22932,
+        "object_id": 10681,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 23077,
+        "object_id": 10730,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 25483,
+        "object_id": 12045,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 25593,
+        "object_id": 12094,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 29165,
+        "object_id": 13743,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 29313,
+        "object_id": 13793,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 33021,
+        "object_id": 15536,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 33171,
+        "object_id": 15586,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 36112,
+        "object_id": 17331,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 36223,
+        "object_id": 17381,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 39061,
+        "object_id": 19126,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 39172,
+        "object_id": 19176,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 42302,
+        "object_id": 21023,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 42413,
+        "object_id": 21073,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 46056,
+        "object_id": 23230,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 46215,
+        "object_id": 23294,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 49062,
+        "object_id": 25453,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 49171,
+        "object_id": 25517,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 51908,
+        "object_id": 27676,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 52017,
+        "object_id": 27740,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 54772,
+        "object_id": 29905,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 54881,
+        "object_id": 29969,
+        "address": 2147792752,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2148043064,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "project": "Tekken 3",
+    "image": "SLUS_004.02",
+    "address": 2147795824,
+    "address_hex": "0x8004C370",
+    "ghidra_names": [
+      "SpuInit",
+      "SsUtReverbOff"
+    ],
+    "analyzer_status": null,
+    "matching_symbol_rejections": [
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 6724,
+        "object_id": 2489,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              17
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 6789,
+        "object_id": 2499,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 8388,
+        "object_id": 3271,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              17
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 8453,
+        "object_id": 3281,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 10110,
+        "object_id": 4138,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 10173,
+        "object_id": 4151,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 11831,
+        "object_id": 5009,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 11894,
+        "object_id": 5022,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 13678,
+        "object_id": 5980,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 13773,
+        "object_id": 6027,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 15598,
+        "object_id": 7027,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 15693,
+        "object_id": 7074,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 17518,
+        "object_id": 8074,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 17613,
+        "object_id": 8121,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 19819,
+        "object_id": 9318,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 19915,
+        "object_id": 9365,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              11
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 22932,
+        "object_id": 10681,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 23077,
+        "object_id": 10730,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 25483,
+        "object_id": 12045,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 25593,
+        "object_id": 12094,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 29165,
+        "object_id": 13743,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 29313,
+        "object_id": 13793,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 33021,
+        "object_id": 15536,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 33171,
+        "object_id": 15586,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 36112,
+        "object_id": 17331,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 36223,
+        "object_id": 17381,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 39061,
+        "object_id": 19126,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 39172,
+        "object_id": 19176,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 42302,
+        "object_id": 21023,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 42413,
+        "object_id": 21073,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 46056,
+        "object_id": 23230,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 46215,
+        "object_id": 23294,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 49062,
+        "object_id": 25453,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 49171,
+        "object_id": 25517,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 51908,
+        "object_id": 27676,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 52017,
+        "object_id": 27740,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SsUtReverbOff",
+        "signature_id": 54772,
+        "object_id": 29905,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148058680,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "SpuInit",
+        "signature_id": 54881,
+        "object_id": 29969,
+        "address": 2147795824,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 8,
+            "kind": 74,
+            "expression": [
+              2,
+              4
+            ],
+            "actual": 2147795520,
+            "expected": 2148052840,
+            "status": "conflict"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "project": "Tekken 3",
+    "image": "SLUS_004.02",
+    "address": 2148093240,
+    "address_hex": "0x80094D38",
+    "ghidra_names": [
+      "_padInitDirSeq"
+    ],
+    "analyzer_status": null,
+    "matching_symbol_rejections": [
+      {
+        "symbol": "_padInitDirSeq",
+        "signature_id": 28709,
+        "object_id": 13553,
+        "address": 2148093240,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 20,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                0,
+                1120
+              ],
+              [
+                4,
+                61442
+              ]
+            ],
+            "actual": 2148094336,
+            "expected": 2148094360,
+            "status": "conflict"
+          },
+          {
+            "offset": 36,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                0,
+                308
+              ],
+              [
+                4,
+                61442
+              ]
+            ],
+            "actual": 2148093504,
+            "expected": 2148093548,
+            "status": "conflict"
+          }
+        ]
+      },
+      {
+        "symbol": "_padInitDirSeq",
+        "signature_id": 32566,
+        "object_id": 15346,
+        "address": 2148093240,
+        "reason": "relocation_conflict",
+        "conflicts": [
+          {
+            "offset": 20,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                0,
+                1160
+              ],
+              [
+                4,
+                61442
+              ]
+            ],
+            "actual": 2148094336,
+            "expected": 2148094400,
+            "status": "conflict"
+          },
+          {
+            "offset": 36,
+            "kind": 84,
+            "expression": [
+              44,
+              [
+                0,
+                324
+              ],
+              [
+                4,
+                61442
+              ]
+            ],
+            "actual": 2148093504,
+            "expected": 2148093564,
+            "status": "conflict"
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -253,6 +253,8 @@ extern "C"
     sint32 xport_fmv_open_decoded(const char *path, XportFmvDecode decode);
     // Return 0 while waiting, 1 for RGB24, 2 at EOF and -1 on error
     sint32 xport_fmv_next(uint8 *rgb, uint32 capacity, XportFmvFrame *frame);
+    // decode and upload one RGB555 texture frame into the exact VRAM rectangle
+    sint32 xport_fmv_next_vram(sint32 x, sint32 y, uint32 width, uint32 height, XportFmvFrame *frame);
     void xport_fmv_pause(sint32 paused);
     void xport_fmv_close(void);
     void xport_shutdown(void);
@@ -289,7 +291,7 @@ extern "C"
     void xport_present_complete(void);
     sint32 xport_input_init(void);
     sint32 xport_poll(void);
-#if defined(AP_WIN) || defined(AP_WEB)
+
     typedef struct
     {
         sint32 dx, dy, x, y, width, height, wheel;
@@ -300,7 +302,32 @@ extern "C"
     void xport_pointer_mode(sint32 capture);
     void xport_mouse_pending(sint32 *dx, sint32 *dy, sint32 *aim);
     sint32 xport_desktop_input(XportDesktopInput *out);
-#endif
+
+    typedef struct
+    {
+        sint32 dx, dy, right;
+    } XportMouseMotion;
+
+    // use the same per-axis limit for a tick and its render previews
+    static __inline XportMouseMotion xport_mouse_motion(sint32 dx, sint32 dy, sint32 right, sint32 limit)
+    {
+        XportMouseMotion motion = {dx, dy, right};
+        if (limit > 0)
+        {
+            motion.dx = dx < -limit ? -limit : dx > limit ? limit : dx;
+            motion.dy = dy < -limit ? -limit : dy > limit ? limit : dy;
+        }
+        return motion;
+    }
+
+    // peek at the entire unconsumed motion since the last desktop input sample
+    static __inline XportMouseMotion xport_mouse_preview(sint32 limit)
+    {
+        sint32 dx, dy, right;
+        xport_mouse_pending(&dx, &dy, &right);
+        return xport_mouse_motion(dx, dy, right, limit);
+    }
+
     uint32 xport_input_read(sint32 controller);
     sint32 xport_input_analog(sint32 controller, uint8 axes[4]);
     sint32 xport_input_rumble_supported(sint32 controller);

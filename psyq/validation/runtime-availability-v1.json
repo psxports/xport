@@ -1,0 +1,3102 @@
+{
+  "schema": "xport-psyq-runtime-availability-v1",
+  "created_utc": "2026-10-24T20:04:56.554371+00:00",
+  "scope": "Only confirmed selected names at analyzer-only symbol addresses in validation-v3; shared xport runtime, excluding project-local implementations and vendored third-party libraries",
+  "comparison_sha256": "6a0013ad7ec36180591264991a4d6dad5ab4d7e46c52ddd67551f13dfbb5af1c",
+  "source_parser_sha256": "c14e7e2bb7a0993b12a314b349a159845dab664ce8f42878b4d9f8bdb234127b",
+  "source_files": {
+    "src/ap.h": "6a7348bb5c0c845ff15235f44ad75ad33d73535c787ea0f1d72636e11ccfb29d",
+    "src/psx.c": "b7287d3449e407e87dac897c2284f88b632dcd25e1fb5f9cc871823ebfad7e7a",
+    "src/psx.h": "26756630f3a901ae6180ad1e40c85ab2d4117a34bb6600b9a70d377cc05a5486",
+    "src/psx_font.c": "d4c32d503fcf7114d42e1dfd65d116cbd366f3905de638d3667e5830b507a8b1",
+    "src/psx_gpu.c": "38ba50f7af55fe1c2f4ce942956c407d5443e2555944960c66f364cd524f31c4",
+    "src/psx_gpu.h": "780da1b8c0c385131151327211ff3244bede217f134f700d4d08d1885a1f4dda",
+    "src/psx_gte.h": "3791307d29028ee648c65286786b5c8c01817f4b42e26786dcae97c606c4ec83",
+    "src/psx_mdec.c": "23f158f481938a01b7e3ec8197173df81b3393e298abab1770a649be4e10a4c4",
+    "src/psx_mdec.h": "e2fc280284f45038c51110a7e3fa0f7d434b2eb86a1292c8181d401fe93cea76",
+    "src/psx_press.c": "2f9e63ec34b88666ab2430eeea76add318a081b7eaec0b8b825e43266426a8a3",
+    "src/psx_press.h": "74e06ab5072f29595aa8c482c6b2b6f40c47b4682ed162b0b4a86d14312a52cc",
+    "src/psx_seq.c": "f07ec665119df1f93618946bfd7189b9566461a0be2bb0425f8421c1bbbf1a43",
+    "src/psx_spu.c": "a2eb638306f8ffd046bb4736c2314f865fcbd3c524f866cb6facf75aa337507e",
+    "src/psx_spu.h": "a08c4a3ef1664878db91f8974f8279d6f3552c3c6a99ae8166cec8712c32fd73",
+    "src/psx_stream.c": "51698924b3cecd024a56f3fe0e20685eca39d21bcf338b43091b245c49dca82a",
+    "src/psx_stream.h": "bd3575c09e68be5898120b402addbc62141e1a2c40ca19879f5ef68c77877b5c",
+    "src/psx_vlc.c": "a1c693c61a13cecfb0f128a9416ca0588c67d1c9cdee42d399e277aecf719184",
+    "src/psx_vlc_table.inc": "beb501b4357e184e3aa9b21953d1e38fa263d46550fcccafd006ae3f22aecb7c",
+    "src/psx_xa.c": "2088829c20a5fa5e24800e3944f95f43729dd91cb7ff3ddce0f2138db8187a0c",
+    "src/psx_xa.h": "5ea4fd1e2526a0f642b2e99b97ec385786736b4cd9866724a113647a7c3c0d37",
+    "src/vid.h": "a3decb8821176c364a7491b905df75f8e3bd3f2df01d71c898b8b66cf4a03b08",
+    "src/vid_ogl.c": "591de442e1dbfbb4c1816bb371fc93dcf75ba6177bf470a0f7cfdcbc1454ae90",
+    "src/vid_psx_sampling.h": "7a574ac133f11fbc80cece6fd0b1c4bf7950c5c6387e8cd337cf155583981765",
+    "src/xport.h": "5773cc368b614633700eb9f288ddbedf2567ecd35bf50eb8e2e33f02e1acb20b",
+    "src/xport_fmv.c": "8d00fe30617dd133ec1bba3d2872aa608ae0a4fc655c1c680858d4d121e9bc11",
+    "src/xport_trace.c": "19dfa0583a6f6cb39b55eeb02e6782b7f164b2fce071a3f53b27de995eae78bb",
+    "src/xport_trace.h": "50963d0093cb1aaa9e872558f8eaf9ed84837680043e2b66c233c19ce4b24088",
+    "src/platform/web/main.c": "eb2d4eb3bace5c819a5836632219a006494386d6f8847602310e25cf9435e1e9",
+    "src/platform/web/video.c": "51ac17d0eb3d6f7be328060c187a3e27cbb25dd35ec2f454bd9db36f166680e4",
+    "src/platform/win/main.c": "db30006615c214cf40bdf81c5ecaafaee350ad916c0c81efdfefd7c1321b0016",
+    "src/platform/win/xcrt.c": "7289c9595ed94505a1663e5dc7b151f78b0c26b8bd0b8966a7f56b400d79cd25",
+    "src/platform/win/xcrt.h": "806895fc70f81c76685d767318a07fd916056c7fab5a508af667c9e2ebeaa95f",
+    "src/platform/win/xcrt_x64.asm": "9b893e5e44eb4e0ead16ad840e628244d703f965ed19308026e9001891cb4e5b",
+    "src/platform/win/xcrt_x86.asm": "71c00013f845579fa47c14dd9ce28a9972440873534e41ff713d51d70adf1027"
+  },
+  "unique_names": {
+    "not_found": 124,
+    "implemented": 23,
+    "limited_stub": 1
+  },
+  "symbol_occurrences": {
+    "not_found": 197,
+    "implemented": 32,
+    "limited_stub": 3
+  },
+  "projects": {
+    "Test Drive 5": {
+      "not_found": 77,
+      "implemented": 8,
+      "limited_stub": 1
+    },
+    "Gex 3": {
+      "not_found": 54,
+      "implemented": 18,
+      "limited_stub": 1
+    },
+    "Tekken 3": {
+      "not_found": 66,
+      "implemented": 5,
+      "limited_stub": 1
+    },
+    "FightingForce": {
+      "implemented": 1
+    }
+  },
+  "rows": [
+    {
+      "name": "CD_cachefile",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147867584
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CD_flush",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148081528
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CD_getsector2",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148083076
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CD_initvol",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148081740
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CD_newmedia",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147866712
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CD_searchdir",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147867420
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CQ_add_result",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148068172
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CQ_delete_command",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148066696
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CQ_error_flush",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148067016
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CQ_last_queue",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148066932
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CQ_ready_system",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148071504
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "CdReset2",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147857840
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "ClearImage",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148033840
+        }
+      ],
+      "definitions": [
+        {
+          "name": "ClearImage",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 872,
+          "end_line": 954,
+          "sha256": "007e8cb076bba7ed774a1ba6c1103fe9a5d97f812621fda8d6d04c3a85f808f7"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "ClearOTagR",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148034264
+        }
+      ],
+      "definitions": [
+        {
+          "name": "ClearOTagR",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 998,
+          "end_line": 1014,
+          "sha256": "c41cdecf4a54409f2865d52b1662c61c22cd9d5467e599bbb63e94fae27bf100"
+        },
+        {
+          "name": "ClearOTagRPSX",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 3874,
+          "end_line": 3881,
+          "sha256": "e3a5f5972370525267781cb4f46f1db3aadd6f11474bcd9b0486cc123bf3b255"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "DS_cw",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148072200
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DS_read_cbdata",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148078164
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DS_read_cbready",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148077788
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DS_ready_system",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148075324
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DS_reset_members",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148071920
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DS_sync_for_system",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148074440
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DS_sync_for_user",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148073956
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DS_sync_for_void",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148075088
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DS_sync_system",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148073768
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DrawOTag",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148034528
+        }
+      ],
+      "definitions": [
+        {
+          "name": "DrawOTag",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 3115,
+          "end_line": 3153,
+          "sha256": "bc16f31266ad79ba66e4026f998e0ee404aaad18f9ae6759dd9d4f760b3b8cb4"
+        },
+        {
+          "name": "DrawOTagPSX",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 3891,
+          "end_line": 3895,
+          "sha256": "ccfdbc08c5516481b27c40fee6fd18d0a2d4c70088bcb09dc4147dec89f30963"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "DrawPrim",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148034436
+        }
+      ],
+      "definitions": [
+        {
+          "name": "DrawPrim",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 2924,
+          "end_line": 2952,
+          "sha256": "f5fa2fbf99de508bb97ecbed50c4b93f9dc70614bd26ab9a945a767775f564d5"
+        },
+        {
+          "name": "DrawPrimPSX",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 3955,
+          "end_line": 3976,
+          "sha256": "d0bd0a66b62b6e1c6ef6e60f1e340d2691fb4055abcefaf2502df01c6adf88ba"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "DrawSync",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148033452
+        }
+      ],
+      "definitions": [
+        {
+          "name": "DrawSync",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 2707,
+          "end_line": 2763,
+          "sha256": "967f9755d6a2e7ed8cd8c48fa187d0b60da67ce1168fd1fa2467da788287e13e"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory",
+      "limitations": [
+        "Sampler-bound queue behavior exists; without sampler the implementation uses synchronous native completion"
+      ]
+    },
+    {
+      "name": "DrawSyncCallback",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148033204
+        }
+      ],
+      "definitions": [
+        {
+          "name": "DrawSyncCallback",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 3105,
+          "end_line": 3113,
+          "sha256": "dddc4e575aef6a517c89289003c0f01ea42539fd5c8ab9f64764587043939b5b"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "DsRead",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148077432
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "DsReadSync",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148078376
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "ER_cbstart",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148082448
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "GD_cbready",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148083208
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "GPU_dummy",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147890060
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148003616
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "InitGeom",
+      "cases": [
+        {
+          "project": "FightingForce",
+          "image": "GAME.EXE",
+          "address": 2147951492
+        },
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148050724
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147871936
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148015208
+        }
+      ],
+      "definitions": [
+        {
+          "name": "InitGeom",
+          "path": "xport\\src\\psx.c",
+          "start_line": 3031,
+          "end_line": 3042,
+          "sha256": "9bf06db248f7ad07776fc0ac1e227b28370a50f187ef26db7196c371014704b4"
+        }
+      ],
+      "libraries": [
+        "LIBGTE.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "MemCardSync",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148066164
+        }
+      ],
+      "definitions": [
+        {
+          "name": "MemCardSync",
+          "path": "xport\\src\\psx.c",
+          "start_line": 13796,
+          "end_line": 13810,
+          "sha256": "d77a7d4f87e992734d9571597115fe688b09fc093e352a78a0807fa9c8832332"
+        },
+        {
+          "name": "MemCardSyncPSX",
+          "path": "xport\\src\\psx.c",
+          "start_line": 11448,
+          "end_line": 11454,
+          "sha256": "30fae2cf47a10ec1c4060fc43c3491b1a02f6a0c93dffb1cffad3ebf592c3fee"
+        }
+      ],
+      "libraries": [
+        "LIBMCRD.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory",
+      "limitations": [
+        "Native MemCardSync has a body; MemCardSyncPSX aborts and is not usable as a guest ABI bridge"
+      ]
+    },
+    {
+      "name": "PadEnableCom",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148084616
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "PadGetState",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148048144
+        }
+      ],
+      "definitions": [
+        {
+          "name": "PadGetState",
+          "path": "xport\\src\\psx.c",
+          "start_line": 5402,
+          "end_line": 5439,
+          "sha256": "3326f558e5f64d5c3b56b802e51687b71275ff9c615f9e026fbbfc39be636f54"
+        },
+        {
+          "name": "PadGetStatePSX",
+          "path": "xport\\src\\psx.c",
+          "start_line": 11507,
+          "end_line": 11510,
+          "sha256": "c390c222a430f765e399f7929ffd286a578f47e7b173c46d27dd022352f6924f"
+        }
+      ],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "PadInfoAct",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148048584
+        }
+      ],
+      "definitions": [
+        {
+          "name": "PadInfoAct",
+          "path": "xport\\src\\psx.c",
+          "start_line": 5509,
+          "end_line": 5527,
+          "sha256": "ec162f24341fb92f5745e6cebc8aed69fa14c93af4f854d200c3b0fcee1d9b29"
+        }
+      ],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "PadInfoMode",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148048336
+        }
+      ],
+      "definitions": [
+        {
+          "name": "PadInfoMode",
+          "path": "xport\\src\\psx.c",
+          "start_line": 5441,
+          "end_line": 5507,
+          "sha256": "e84845528a68fd41bbb89d01d742227d4ceca78ba2572c096e97aba29eb4c90d"
+        }
+      ],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "SetDrawEnv",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148036232
+        }
+      ],
+      "definitions": [
+        {
+          "name": "SetDrawEnv",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 3538,
+          "end_line": 3562,
+          "sha256": "4686a31f571e038e077ccbc99b69a9aed1d1932f3955ab2818e466e20dc88b2b"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "SetDrawEnv2",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148036736
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147883116
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147996672
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "SetGraphDebug",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148033112
+        }
+      ],
+      "definitions": [
+        {
+          "name": "SetGraphDebug",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 2643,
+          "end_line": 2648,
+          "sha256": "7bc975e0c7587af28fcf546b6bba7ebf829c94341ceeed0652b880608182bef2"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "SetRCnt",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148046136
+        }
+      ],
+      "definitions": [
+        {
+          "name": "SetRCnt",
+          "path": "xport\\src\\psx.c",
+          "start_line": 1677,
+          "end_line": 1700,
+          "sha256": "79462b696c62fe8e8cbd77feedf9c11ef1fde303d0077268cb8181140768b3e4"
+        }
+      ],
+      "libraries": [
+        "LIBAPI.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "SpuGetAllKeysStatus",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148057432
+        }
+      ],
+      "definitions": [
+        {
+          "name": "SpuGetAllKeysStatus",
+          "path": "xport\\src\\psx_spu.c",
+          "start_line": 5095,
+          "end_line": 5122,
+          "sha256": "7c7c6e839ae66fc26d1d44ef5160bbe61174b4d6b450d077e4e35b56a1bb8b82"
+        }
+      ],
+      "libraries": [
+        "LIBSPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "StCdInterrupt2",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148078892
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_Pad1",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147912740
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147987980
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBAPI.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_SpuIsInAllocateArea_",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148086460
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBSPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_SsSeqCalledTbyT_1per2",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148040484
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBSND.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_SsTrapIntrVSync",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148040408
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBSND.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_addque",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147886492
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_addque2",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147886528
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148000084
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_callback_handler",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148067816
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBMCRD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_clr",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148038100
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147884480
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147998036
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_clr_card_event",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148091512
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBMCRD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_cmp",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147866680
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_ctl",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147886252
+        }
+      ],
+      "definitions": [
+        {
+          "name": "_ctl",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 2679,
+          "end_line": 2683,
+          "sha256": "f108fbd73440a77e4f57a355c9bbb38fecf330e65c7c18da83b0ce8a7ad3c5ba"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "_cwb",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147886308
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_cwc",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147886372
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_drs",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148039232
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147885612
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147999168
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_dws",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148038660
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147885040
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147998596
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_exeque",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147887216
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148000772
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_firstfile",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148093188
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147911868
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147983828
+        }
+      ],
+      "definitions": [
+        {
+          "name": "firstfile",
+          "path": "xport\\src\\psx.c",
+          "start_line": 5856,
+          "end_line": 5867,
+          "sha256": "0dfea78a8462e46c52a798ffec1149e2f718575ce2c8a1a826eec0b4ee0011db"
+        }
+      ],
+      "libraries": [
+        "LIBAPI.LIB"
+      ],
+      "status": "limited_stub",
+      "implementation_claim": "Restricted empty-directory behavior, not functional file enumeration",
+      "limitations": [
+        "Mapped to firstfile without leading underscore only as a possible native entry; null or card-memory paths return NULL and unsupported devices abort"
+      ]
+    },
+    {
+      "name": "_get_card_event",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148091776
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBMCRD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_get_card_event_x",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148091992
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBMCRD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_getctl",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147886288
+        }
+      ],
+      "definitions": [
+        {
+          "name": "_getctl",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 2685,
+          "end_line": 2697,
+          "sha256": "960a241e22134b73dcbc5a59fa41a80fc8ccf571fca5f095ffc83bf9654bda2b"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "_make_file_discrpt",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148067948
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBMCRD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_otc",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148037876
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147884256
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147997812
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_padClrIntSio0",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148072960
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148087468
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_padCmdParaMode",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148076232
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_padInitSioMode",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148070900
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_padLoadActInfo",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148074892
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_padRecvAtLoadInfo",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148074504
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_padSetActAlign",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148075900
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_padSioRW",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148071920
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148086432
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_padSioRW2",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148072392
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_param",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147886444
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_putchar",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148093528
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBC2.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_reset",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147887824
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148001380
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_rslt_to_code",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148067732
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBMCRD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_spu_FsetDelayR",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148085964
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147899600
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148055928
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBSPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_spu_FsetDelayW",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148085924
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147899560
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148055888
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBSPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_spu_FsetPCR",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148085836
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBSPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_spu_FsetRXXa",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148085672
+        }
+      ],
+      "definitions": [
+        {
+          "name": "_spu_FsetRXXa",
+          "path": "xport\\src\\psx_spu.c",
+          "start_line": 195,
+          "end_line": 206,
+          "sha256": "89aa6b36a39519318fa8e6636d78e03515c100fb9b6618e3fc75aeb4e3d80b13"
+        }
+      ],
+      "libraries": [
+        "LIBSPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "_spu_Fw1ts",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148086004
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBSPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_spu_FwriteByIO",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147897504
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBSPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_status",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147884232
+        }
+      ],
+      "definitions": [
+        {
+          "name": "_status",
+          "path": "xport\\src\\psx_gpu.c",
+          "start_line": 2674,
+          "end_line": 2677,
+          "sha256": "c494b1d8f68a87238a0c73f9ee56813e49bce9de77d4cdc728f6b597b65312b5"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "_sync",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148041780
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147888160
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148001716
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "_version",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148042472
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147888852
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148002408
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "callback",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147865736
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148026928
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cb_data",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147869048
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cb_pause",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147868368
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cb_read",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147868420
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cd_read",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147868252
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cd_read_retry",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147869256
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "checkRECT",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148033556
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147878836
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147992588
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "chkCurrLimit",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147925420
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "clrInfo",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148046800
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147924868
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148091912
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cmdActInfo",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148076316
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920112
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148089960
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cmdCombList",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148076348
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920144
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148089992
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cmdGetType",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148076284
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920080
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148089928
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cmdNext",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148076380
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920176
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148090024
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "cmdPadInfo",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148076264
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920060
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148089908
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "def_cbread",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147857980
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "def_cbready",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147857940
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "def_cbsync",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147857900
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "dirChkEngCmd",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148074264
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147927268
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148094336
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "dirClrCmdNo",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147925216
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "dirRecvAuto",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148073452
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147926456
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "dirSendAuto",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147926200
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "ds_read",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148081244
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "execIntState",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148071720
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147916384
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "getTxByte",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148047164
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147925232
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148092276
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "get_alarm",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147888528
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "get_ce",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148037544
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147883924
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147997480
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "get_cs",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148037392
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147883772
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147997328
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "get_mode",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147883740
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "get_ofs",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147884076
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "get_tw",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148037724
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147884104
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2147997660
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "getintr",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147859968
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBCD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "gte_read_lc",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148013940
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "intFuncAck",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148094544
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920688
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "intFuncCmd",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148094136
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920280
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "intFuncData",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920828
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "intFuncReqa",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920208
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "intFuncSize",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148094352
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147920496
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "intPad",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147914908
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "isVsync",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148070160
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147914804
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148084940
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "memclr",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147892800
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147893480
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148033608
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBETC.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "memset",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147890100
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148003656
+        }
+      ],
+      "definitions": [
+        {
+          "name": "memset",
+          "path": "xport\\src\\platform\\win\\xcrt.c",
+          "start_line": 159,
+          "end_line": 165,
+          "sha256": "b5136bd2ceacd18b7bfc4990981134c8a784818b37e2543e05bb238c28db6d79"
+        }
+      ],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory",
+      "limitations": [
+        "Win runtime xcrt implementation; other platforms use their C runtime. Host pointer ABI differs from guest address ABI"
+      ]
+    },
+    {
+      "name": "nextPort",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148046904
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147924972
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "parcpy",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148075796
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "port2PadInfo",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147926112
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "ptr2Port",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147926056
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "recvAtActAlign",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148076032
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147919496
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148089344
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "recvAtLoadAct",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148075272
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147918736
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148088584
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "recvAtMainMode",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147919932
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148089780
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "rescpy",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148075868
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBDS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "sendAtActAlign",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148076004
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147919468
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148089316
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "sendAtLoadAct",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147918568
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148088416
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "sendAtMainMode",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147919848
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148089696
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBPAD.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "setIntr",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148050016
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147891916
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148032516
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBETC.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "setIntrDMA",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148077236
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147893308
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148034116
+        }
+      ],
+      "definitions": [
+        {
+          "name": "setIntrDMA",
+          "path": "xport\\src\\psx.c",
+          "start_line": 12444,
+          "end_line": 12458,
+          "sha256": "e0756e64c179e1fe4685dc35376e76f6a972eea2b5081e797adcb59dcbc41d4d"
+        }
+      ],
+      "libraries": [
+        "LIBETC.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "setIntrVSync",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147892756
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148033564
+        }
+      ],
+      "definitions": [
+        {
+          "name": "setIntrVSync",
+          "path": "xport\\src\\psx.c",
+          "start_line": 1760,
+          "end_line": 1769,
+          "sha256": "e26ae70a856df4d2c9a385211ff0be029449db3e2bca1dc2cb72c8b26144e0d6"
+        }
+      ],
+      "libraries": [
+        "LIBETC.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "set_alarm",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147888476
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGPU.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "trapIntr",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147891452
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBETC.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "trapIntrDMA",
+      "cases": [
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147892924
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBETC.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "trapIntrVSync",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148076576
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147892648
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148033456
+        }
+      ],
+      "definitions": [
+        {
+          "name": "trapIntrVSync",
+          "path": "xport\\src\\psx.c",
+          "start_line": 1771,
+          "end_line": 1781,
+          "sha256": "f5ae300ad60b436f69d0e041033f94abd2ce4c7d02eca91830ac272fd1d49007"
+        }
+      ],
+      "libraries": [
+        "LIBETC.LIB"
+      ],
+      "status": "implemented",
+      "implementation_claim": "Source implementation exists; per-version semantic equivalence and caller ABI are not established by this inventory"
+    },
+    {
+      "name": "v_wait",
+      "cases": [
+        {
+          "project": "Gex 3",
+          "image": "SLUS_008.06",
+          "address": 2148054992
+        },
+        {
+          "project": "Test Drive 5",
+          "image": "SLUS_006.10",
+          "address": 2147890680
+        },
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148031264
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBETC.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    },
+    {
+      "name": "valiable_init",
+      "cases": [
+        {
+          "project": "Tekken 3",
+          "image": "SLUS_004.02",
+          "address": 2148010560
+        }
+      ],
+      "definitions": [],
+      "libraries": [
+        "LIBGS.LIB"
+      ],
+      "status": "not_found",
+      "implementation_claim": "No separately named definition or proven alias identified in shared runtime; higher-level services may replace this internal driver role"
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 
 #include "psx_gpu.h"
 #include "psx_press.h"
+#include "psx_mdec.h"
 #include "psx_spu.h"
 #include "psx_stream.h"
 
@@ -21,6 +22,8 @@ static sint32 source_audio_active;
 static sint32 player_active;
 static char native_source_logical[260];
 static char native_source_prepared[260];
+static uint8 *source_upload_rgb;
+static uint32 source_upload_capacity;
 
 #if !defined(AP_WEB)
 static sint32 fmv_native_open(const char *path);
@@ -161,6 +164,9 @@ void xport_fmv_close(void)
     source_active = 0;
     source_audio_active = 0;
     source_decode = NULL;
+    free(source_upload_rgb);
+    source_upload_rgb = NULL;
+    source_upload_capacity = 0;
 }
 
 enum
@@ -491,6 +497,57 @@ static sint32 fmv_native_next(uint8 *rgb, uint32 capacity, XportFmvFrame *frame)
     return 1;
 }
 #endif
+
+static uint8 *fmv_source_upload_buffer(uint32 bytes)
+{
+#if !defined(AP_WEB)
+    if (!source_backend.open)
+        return native_source.buffers ? native_source.buffers->rgb : NULL;
+#endif
+    if (source_upload_capacity < bytes)
+    {
+        uint8 *buffer = realloc(source_upload_rgb, bytes);
+        if (!buffer)
+            return NULL;
+        source_upload_rgb = buffer;
+        source_upload_capacity = bytes;
+    }
+    return source_upload_rgb;
+}
+
+sint32 xport_fmv_next_vram(sint32 x, sint32 y, uint32 width, uint32 height, XportFmvFrame *frame)
+{
+    uint8 *rgb;
+    uint32 index, color, next, packed;
+    XportFmvFrame decoded;
+    PSX_RECT rect;
+    sint32 status;
+    if (!source_active || player_active || !frame || x < 0 || y < 0 || x >= 1024 || y >= 512 || !width || width > FMV_MAX_WIDTH || (width & 15u) || !height || height > FMV_MAX_HEIGHT || width > 1024u - (uint32)x || height > 512u - (uint32)y)
+        return -1;
+    rgb = fmv_source_upload_buffer(width * height * 3u);
+    if (!rgb)
+        return -1;
+    status = xport_fmv_next(rgb, width * height * 3u, &decoded);
+    if (status != 1)
+        return status;
+    if (decoded.width != width || decoded.height != height)
+        return -1;
+    for (index = 0; index < width * height; index += 2)
+    {
+        color = rgb[index * 3] | ((uint32)rgb[index * 3 + 1] << 8) | ((uint32)rgb[index * 3 + 2] << 16);
+        next = rgb[index * 3 + 3] | ((uint32)rgb[index * 3 + 4] << 8) | ((uint32)rgb[index * 3 + 5] << 16);
+        packed = mdec_rgb_fifteen(color, 0) | (mdec_rgb_fifteen(next, 0) << 16);
+        memcpy(rgb + index * 2, &packed, sizeof(packed));
+    }
+    rect.x = (sint16)x;
+    rect.y = (sint16)y;
+    rect.w = (sint16)width;
+    rect.h = (sint16)height;
+    if (LoadImagePSX(&rect, (uint32 *)rgb) < 0 || DrawSync(0) < 0)
+        return -1;
+    *frame = decoded;
+    return 1;
+}
 
 static sint32 fmv_upload_rgb(const XportFmvFrame *frame, sint32 page, const XportFmvPresentation *presentation, uint32 page_stride)
 {

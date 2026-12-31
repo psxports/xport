@@ -2,6 +2,15 @@
 
 Section routing and verification provenance: [LIBRARY.md](LIBRARY.md).
 
+## Mouse preview
+
+The desktop input API in `xport.h` provides relative motion while the pointer is captured with `xport_pointer_mode(1)`. Windows uses raw input and Web requires pointer lock. The platform accumulates events independently of the game's fixed ticks. Backends without pointer capture can ignore capture requests and return zero motion and button state from `xport_mouse_pending`. Return 0 from `xport_desktop_input` when desktop input is unavailable.
+
+- At the normal input step, `xport_desktop_input(&input)` consumes the accumulated motion. Use `xport_mouse_motion(input.dx, input.dy, input.keys[2], limit)` to bound each axis. A nonpositive limit keeps raw counts.
+- At presentation, `xport_mouse_preview(limit)` reads the same accumulator through `xport_mouse_pending` without clearing it. The returned `XportMouseMotion` contains signed `dx`, `dy` and the current right-button state. It is zero without active capture. The tick sample can also include a short press that has already ended.
+
+For example, pan a map with `draw_x = committed_x + preview.dx * units_per_count`. Start from the latest committed position on every redraw, including when several frames share a tick. Use the same sensitivity and bounds as the tick. Never add previews together, multiply counts by frame time or send previews as input. Keep them local to the active view and disable them while paused. Test two redraws without new motion, then a tick and a redraw. The position should stay fixed throughout.
+
 ## psx_addr_available
 
 `psx_addr_available(address, &available)` returns the existing DRAM or scratchpad mapping and the bytes remaining in that backing region, using the same segment/mirror rules as `psx_addr`. It does not read or copy those bytes and does not establish an asset or file length. A readable native address alias with unknown allocation extent returns NULL and sets available to zero; a null output pointer returns NULL. Unmapped guest addresses retain the mapper's error path. Existing `psx_addr(address, count)` behavior is unchanged. Callers still own codec validity and must keep every native access inside the returned span.

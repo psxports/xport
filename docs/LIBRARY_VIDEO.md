@@ -158,6 +158,10 @@ Existing guest observation bindings remain separate contracts;full shared LIBGPU
 
 `gpu_get_display_timing` copies the current GP1 mode, horizontal range and vertical range into a borrowed `GpuDisplayTiming` output. It returns zero for a null output and one after producing all five words. Values come from the existing GPU port/scanout owners; the call does not advance scanout, change phase, reset counters, dispatch callbacks or retain the output. Consumers select their existing clock configuration from these actual accepted fields rather than reconstructing ranges from `DISPENV`.
 
+## Legacy PsyQ display origin
+
+`gpu_psyq_display_origin_x(environment, graph_type_address, reverse_address)` implements the stateless legacy `get_dx` boundary over existing guest storage. The environment supplies signed16 x at offset0 and width at offset4. Type1 reverse returns1024-width-x; type2 reverse returns1024-width/2-x, and type2 forward returns x/2. Signed division truncates toward zero. Other types and forward type1 return x. Each call freshly reads the graph byte, then the reverse byte only for types1/2, then the required halfwords in original order. All addresses must remain valid for those accesses; the API owns no state, emits no GPU commands and publishes no display cache.
+
 ## PsyQ 4.3 display environment profile
 
 Define XPORT_GPU_DISP_ENV_PSYQ43=1 consistently for a consuming native/Web build to select the reviewed mode-dependent horizontal table, signed screen scaling and clamps in the existing PutDispEnv owner. Mode changes send command08 before ranges06/07, set pad0=8 to force those ranges, then retain the video byte in the published20-byte environment. Origin05 is always sent first. Native reverse uses the existing gpu_graph_control owner; bound observation retains its configured reverse source. No second cache or device owner is allocated.

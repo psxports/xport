@@ -1,0 +1,25 @@
+diff --git a/src/core/core.cpp b/src/core/core.cpp
+index c4ca720..2e80169 100644
+--- a/src/core/core.cpp
++++ b/src/core/core.cpp
+@@ -130,6 +130,20 @@ bool Core::SetAppRootAndResources(const char* resources_subdir, Error* error)
+ 
+ bool Core::SetDataRoot(Error* error)
+ {
++  // Keep project data separate from the shared executable and resources
++  if (const char* project_root = std::getenv("XPORT_DUCKSTATION_DATA_ROOT"); project_root && project_root[0])
++  {
++    if (!Path::IsAbsolute(project_root))
++    {
++      Error::SetStringView(error, "XPORT_DUCKSTATION_DATA_ROOT must be an absolute path.");
++      return false;
++    }
++    EmuFolders::DataRoot = Path::Canonicalize(project_root);
++    if (!FileSystem::EnsureDirectoryExists(EmuFolders::DataRoot.c_str(), true, error))
++      return false;
++    return true;
++  }
++
+ #ifndef __ANDROID__
+   // This bullshit here because AppImage mounts in /tmp, so we need to check the "real" appimage location.
+   std::string_view real_approot = EmuFolders::AppRoot;

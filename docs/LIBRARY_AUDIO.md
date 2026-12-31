@@ -8,10 +8,16 @@ Section routing and verification provenance: [LIBRARY.md](LIBRARY.md).
 - Four contiguous banks at SPU RAM offsets `0`, `1024`, `2048`, `3072` contain 512 little-endian signed16 samples each: native CD left/right after CD routing and track volume but before SPU CD volume, then voices 1/3 after ADSR but before voice volume. The existing mixers write their computed samples; there is no second decoder
 - Flag `5` copies source bytes `0..2047` to destination `0..2047`; require 2048 destination bytes. Flag `6` copies source `2048..4095` to destination `2048..4095`; require 4096 destination bytes and retain its first half. Other flags copy all 4096 bytes
 - One 512-frame cursor advances with generated voice PCM. In ordinary `spu_render`, CD and voice banks share the render positions. Clock-synchronized voice generation advances the same cursor before output and is not advanced twice.
-- Reset clears banks/cursor through the existing SPU state reset. Do not use these internal blocks as a stable game-save ABI
+- Device teardown clears banks/cursor through the existing SPU state reset. SDK initialization resets the cursor and voice state while retaining RAM contents until overwritten. Do not use these internal blocks as a stable game-save ABI
 - Run `python -B tools/gpu_observer_test.py --fixture spu_decoded --configuration Debug` from a consuming project. `spu_control` and `spu_pending_key` remain regression fixtures; their unused BIOS/IRQ/event boundaries abort explicitly
 
 Game/XA/runtime audio and exact hardware timing remain separate verification
+
+## SDK SPU initialization and sample RAM
+
+- `SpuInit` resets the existing voice/driver state without clearing the SPU RAM array. Normal initialization writes the shared16-byte `spu_silent_sample` block at byte address0x1000; samples outside that span remain resident. The native-VM path retains its existing register initialization and silent-block upload
+- Keep sample RAM in its existing SPU owner; no full-RAM staging copy is required around SDK initialization. Existing full device teardown still clears the complete state. This does not establish full `SpuInitHot` or shutdown equivalence with every PsyQ version
+- `python -B -m unittest tests.test_spu_memory -v` from `tools` checks every RAM byte across repeated initialization for both512KiB and1MiB profiles, the silent block, voice reset and existing teardown; its independent reverb cases explicitly clear their own test input. Run the existing `spu_control`, `spu_pending_key` and `spu_decoded` fixtures for affected regressions
 
 ## Native VAB bank ownership
 

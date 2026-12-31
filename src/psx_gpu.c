@@ -3807,6 +3807,35 @@ uint32 _status(void)
     return r_u32(0x1F801814u);
 }
 
+uint32 gpu_psyq_display_origin_x(uint32 environment, uint32 graph_type_address, uint32 reverse_address)
+{
+    uint32 type = r_u8(graph_type_address);
+    sint32 width;
+    sint32 x;
+
+    if (type == 1)
+    {
+        if (r_u8(reverse_address) != 0)
+        {
+            width = r_s16(environment + 4);
+            x = r_s16(environment);
+            return (uint32)(1024 - width - x);
+        }
+    }
+    else if (type == 2)
+    {
+        if (r_u8(reverse_address) != 0)
+        {
+            width = (sint16)r_u16(environment + 4);
+            x = r_s16(environment);
+            return (uint32)(1024 - width / 2 - x);
+        }
+        x = (sint16)r_u16(environment);
+        return (uint32)(x / 2);
+    }
+    return (uint32)(sint32)r_s16(environment);
+}
+
 void _ctl(uint32 command)
 {
     w_u32(0x1F801814u, command);

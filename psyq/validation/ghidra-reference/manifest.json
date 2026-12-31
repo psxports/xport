@@ -1,0 +1,36 @@
+{
+  "schema": "xport-psyq-ghidra-reference-v1",
+  "purpose": "Pinned installed comparison engine reference; not used by standalone recognition",
+  "files": [
+    {
+      "original": "C:\\Users\\xprog\\AppData\\Roaming\\ghidra\\ghidra_12.0.4_PUBLIC\\Extensions\\ghidra_psx_ldr\\lib\\ghidra_psx_ldr-src.zip",
+      "stored": "ghidra_psx_ldr-src.zip",
+      "bytes": 82587,
+      "sha256": "e8a3ed3c77cd7e42bcfca0f6b160e845c6d70a0db130b839209407923caf6ff5"
+    },
+    {
+      "original": "C:\\Users\\xprog\\AppData\\Roaming\\ghidra\\ghidra_12.0.4_PUBLIC\\Extensions\\ghidra_psx_ldr\\lib\\ghidra_psx_ldr.jar",
+      "stored": "ghidra_psx_ldr.jar",
+      "bytes": 225461,
+      "sha256": "d1c46a6acdfe5063259b886b7f8fb115d20aab288214eeb512996e33aaf959be"
+    },
+    {
+      "original": "C:\\Users\\xprog\\AppData\\Roaming\\ghidra\\ghidra_12.0.4_PUBLIC\\Extensions\\ghidra_psx_ldr\\extension.properties",
+      "stored": "extension.properties",
+      "bytes": 102,
+      "sha256": "522dc8de1a87957b9b827ff3a081f086b0389be3258ae1f1bacdfe0da2f1a302"
+    },
+    {
+      "original": "C:\\Users\\xprog\\AppData\\Roaming\\ghidra\\ghidra_12.0.4_PUBLIC\\Extensions\\ghidra_psx_ldr\\Module.manifest",
+      "stored": "Module.manifest",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "original": "C:\\Users\\xprog\\AppData\\Roaming\\ghidra\\ghidra_12.0.4_PUBLIC\\Extensions\\ghidra_psx_ldr\\data\\psyq\\patches.json",
+      "stored": "patches.json",
+      "bytes": 11412,
+      "sha256": "9b12915f4bd72f19f7290ec23bd2f641c06f1026ea0e5e26fc76b21789036b34"
+    }
+  ]
+}

@@ -35,7 +35,7 @@ Use [audit registration](DECOMP_REFERENCE.md#audit-registration) for reviewed bi
 
 ## Modules
 
-Resume existing modules without relocation. Name new modules src/batch_1.c, batch_2.c, ... (.cpp for C++). Hard limit:16 complete original functions per batch; keep functions whole, use no batch build gate and record new modules for final integration. After each batch write/header update report `T/N` and rounded percentage from the frozen inventory below; deferred bindings do not change the fully written/audited count.
+Resume existing modules without relocation. Name new modules src/batch_1.c, batch_2.c, ... (.cpp for C++). Prefer large batches in queue order. Limit each to 16 complete originals. Keep functions whole, use no batch build gate and record new modules for final integration. Track `T/N` per batch/header update. Deferred bindings do not change the fully written/audited count.
 
 Form each batch as an exact in-context working copy. The translator owns it exclusively during decompilation and guarantees no other process edits it. Create no file before emitting its completed contents; never reread/reload the pending batch. Accumulate whole audited functions/corrections in context, then emit the complete module once before the next `batch_*.c`. Body audits/bindings may wait for one end-of-goal pass against emitted sources/current hashes.
 
@@ -65,4 +65,4 @@ Before completion [stage sources](CONTEXT.md#git-source-index); preserve runtime
 
 Freeze the selected image-qualified inventory S. Accepted exclusions E require reviewed SDK identity, authorized replacement or explicit user removal; candidates/unknowns do not qualify. A=S-E. T is the number of current complete original-body bindings in A, N=|A|. Duplicates count by original occurrence, not template count. Exclusions contribute to neither numerator nor denominator.
 
-Report T/N, current phase and blocker. Rename the current chat to `decomp: n%`, n=floor(100*T/N+0.5), at start/resumption and whenever rounded progress changes. For N=0 report 100% and explain the empty active set. Record genuine exclusion/scope changes and retain frozen counts. In Codex use mcp__codex_app.set_thread_title(title=...) without threadId; if unavailable report progress in chat and continue. A 100% title measures translation only, never completion of final integration.
+Exclude confirmed PsyQ functions from both T and N. Briefly report n%, T/N, phase and any blocker only when n changes. Set the chat title to `decomp: n%`, n=floor(100*T/N+0.5), at start/resumption and whenever rounded progress changes. For N=0 report 100% and explain the empty active set. Record genuine exclusion/scope changes and retain frozen counts. In Codex use mcp__codex_app.set_thread_title(title=...) without threadId. If unavailable, continue. A 100% title measures translation only, never completion of final integration.

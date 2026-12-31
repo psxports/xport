@@ -413,8 +413,10 @@ def binding(root, config, image, address, original, body):
         types = ['uint32'] * len(entry_binding['native_arguments'])
         if 'byte_command_origins' in row and certificate['group']['kind'] == 'ignored_eighth_argument_wrapper':
             types = ['sint32', 'uint32']
+        result_type = ('void' if 'byte_command_origins' in row and
+                       certificate['group']['kind'] == 'constant_zero_byte_store' else 'uint32')
         parameters = r'\s*,\s*'.join(type_name + r'\s+\w+' for type_name in types)
-        if not re.match(r'\s*uint32\s+' + re.escape(body['name']) +
+        if not re.match(r'\s*' + result_type + r'\s+' + re.escape(body['name']) +
                         r'\s*\(\s*' + parameters + r'\s*\)\s*\{', source):
             raise ValueError('Constant-leaf native ABI differs from decoded arguments/result')
     comments = re.findall(r'/\* [Oo]riginal occurrences\s*\n(.*?)\*/', source, re.S)

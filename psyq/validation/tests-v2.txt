@@ -1,0 +1,41 @@
+test_archive_to_database_to_names_without_ghidra (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_comparison_rejects_stale_ghidra_patterns (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_ecoff_file_descriptor_ends_at_eof_without_four_extra_bytes (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_function_span_survives_changed_neighbor_and_uses_original_section_base (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_identical_lnk_copies_share_proven_coff_names_without_inventing_extra_coff_objects (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_lib2_directory_binds_exact_object_extents (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_library_membership_requires_the_complete_original_body_without_inventing_names (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_multichunk_relocations_use_their_own_chunk_base (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_preserved_store_is_self_contained_and_rejects_changed_headers (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_remote_subset_checks_ranges_crc_and_records_partial_provenance (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_startup_uses_standalone_catalog_and_preserves_review_boundary (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_truncated_image_is_rejected (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_unknown_records_and_relocations_fail_closed (test_psyq_analyzer.CatalogAndEvidenceTests) ... ok
+test_bios_selector_is_sufficient_for_a_short_kernel_stub (test_psyq_analyzer.RecognitionTests) ... ok
+test_call_destination_disambiguates_identical_wrappers (test_psyq_analyzer.RecognitionTests) ... ok
+test_common_symbols_are_independent_linker_allocations_with_consistent_references (test_psyq_analyzer.RecognitionTests) ... ok
+test_empty_return_is_not_an_identifiable_sdk_signature (test_psyq_analyzer.RecognitionTests) ... ok
+test_hi_lo_signed_carry_and_repeated_data_constraint (test_psyq_analyzer.RecognitionTests) ... ok
+test_registers_constants_and_opcode_remain_authoritative (test_psyq_analyzer.RecognitionTests) ... ok
+test_unknown_call_does_not_receive_automatic_name (test_psyq_analyzer.RecognitionTests) ... ok
+test_versions_deduplicate_and_aliases_remain_ambiguous (test_psyq_analyzer.RecognitionTests) ... ok
+test_explicit_identity_and_exact_legacy_import_name (test_psyq_image_identity.PsyqImageIdentityTests) ... ok
+test_headless_receives_explicit_image_identity (test_psyq_image_identity.PsyqImageIdentityTests) ... ok
+test_other_image_is_rejected (test_psyq_image_identity.PsyqImageIdentityTests) ... ok
+test_adjacent_local_lui_overrides_default_gp (test_startup_gp_export.GpExportTests) ... ok
+test_boundary_review_validates_all_original_hashes_before_mutation (test_startup_gp_export.GpExportTests) ... ok
+test_gp_assignment_rejects_processor_option_errors (test_startup_gp_export.GpExportTests) ... ok
+test_gp_memory_inside_two_word_ida_macro_is_checked (test_startup_gp_export.GpExportTests) ... ok
+test_gp_references_match_original_signed_offset (test_startup_gp_export.GpExportTests) ... ok
+test_ignored_gp_and_missing_references_fail_closed (test_startup_gp_export.GpExportTests) ... ok
+test_local_gp_disables_global_operand_simplification (test_startup_gp_export.GpExportTests) ... ok
+test_reexport_preserves_old_acceptance_and_config_snapshot (test_startup_gp_export.ReexportTests) ... ok
+test_reexport_rejects_stale_running_and_existing_destinations (test_startup_gp_export.ReexportTests) ... ok
+test_reexport_rejects_translated_frontier_without_changing_config (test_startup_gp_export.ReexportTests) ... ok
+test_refresh_binds_new_evidence_and_response_to_new_revision (test_startup_frontier_refresh.FrontierRefreshTests) ... ok
+test_stale_or_unrelated_refresh_does_not_change_state (test_startup_frontier_refresh.FrontierRefreshTests) ... ok
+
+----------------------------------------------------------------------
+Ran 36 tests in 0.616s
+
+OK

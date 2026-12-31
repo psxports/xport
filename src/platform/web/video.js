@@ -151,10 +151,12 @@
     const old = session;
     session = null;
     if (!old) return;
-    if (old.unsubscribe) old.unsubscribe();
+    try { if (old.unsubscribe) old.unsubscribe(); } catch (_) {}
     if (old.reject) old.reject(new Error('Video session closed'));
-    for (const decoder of [old.videoDecoder, old.audioDecoder])
-      if (decoder && decoder.state !== 'closed') decoder.close();
+    for (const decoder of [old.videoDecoder, old.audioDecoder]) {
+      try { if (decoder && decoder.state !== 'closed') decoder.close(); } catch (_) {}
+    }
+    old.unsubscribe = old.resolve = old.reject = null;
     old.video.length = old.audio.length = 0;
     old.pendingAudio = null;
     old.bytes = null;

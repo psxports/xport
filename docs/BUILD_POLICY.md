@@ -1,6 +1,6 @@
 # Build and execution policy
 
-This file owns build timing/configuration rules. Explicit user restrictions override defaults. Checks alone do not authorize extra platforms or gameplay changes; original-game repairs use the explicit authorization in [REFACTOR.md](REFACTOR.md#original-bug-repairs-and-registry). Do not copy this policy into other documents.
+User scope overrides defaults. Checks do not authorize extra targets or changes. See [repair authority](REFACTOR.md#original-bug-repairs-and-registry).
 
 ## Task classes
 
@@ -9,11 +9,12 @@ This file owns build timing/configuration rules. Explicit user restrictions over
 - Decomp: no builds, runtime tests, launches or code_refresh during the full translation pass. Integrate the entire pass, then use Debug x86 and the agreed game scenario. After repairs, run final native Release and build/package/verify Web before completing decomp unless the user explicitly excludes a target. No per-function/module Release or Web builds
 - Refactor: default migration is static-only, including no intermediate code_refresh or fixture adaptation. An explicitly selected compile_policy=abi-boundaries allows compile-only diagnostics for affected units after a coherent ABI family; no linking/tests/game execution. After interfaces stabilize, adapt fixtures once, perform configured Debug checks/scenarios and final native Release unless excluded. Default targets include x86 and x64; explicit narrower scope wins
 - Enhance: verify coherent planned items in Debug and on agreed platforms/scenarios. Do not build per small edit. Run one final native Release after final Debug repair when native delivery is in scope; Web-only delivery has no native Release requirement
+- Online: batch network scenarios after integration. Deliver Release x86 and Release Web with USE_NET=1. Verify native and packaged Web multiplayer.
 - Isolated source repair: use affected Debug checks, then final native Release if that native deliverable is in scope and not excluded. Toolset-only Python/document work does not acquire a game delivery requirement
 
 ## In-goal tests and final target matrix
 
-For decomp, refactor and enhance, intermediate native builds/tests use Debug x86. Run all owned test/game/browser processes on the hidden desktop without audible output; no visible windows or consoles. Native Debug uses XPORT_AUDIO_OUTPUT=0; Web runtime checks use ?mute=1 (or &mute=1). Keep PCM decoding/mixing and clocks active. Static tools without windows run without a visible console. Manual GUI/audio requires an explicit user request. This rule does not introduce intermediate tests where the task class above forbids them.
+For decomp, refactor, enhance and online, intermediate native builds/tests use Debug x86. Run all owned test/game/browser processes on the hidden desktop without audible output; no visible windows or consoles. Native Debug uses XPORT_AUDIO_OUTPUT=0; Web runtime checks use ?mute=1 (or &mute=1). Keep PCM decoding/mixing and clocks active. Static tools without windows run without a visible console. Manual GUI/audio requires an explicit user request. Task-class restrictions still apply.
 
 Only when the goal explicitly implements/fixes x64 or Web behavior may affected intermediate checks use that target: x64 uses Debug x64; Web uses its Debug/development build and a hidden muted browser. A default final-target requirement alone does not enable intermediate cross-target builds. Keep checks to the changed target/contract and do not add unrelated configurations.
 
